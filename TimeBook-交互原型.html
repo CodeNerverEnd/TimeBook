@@ -147,6 +147,45 @@
   .run-note{margin-top:10px;background:rgba(255,255,255,.55);border-radius:10px;padding:7px 10px;font-size:12.5px;
     color:#3A5A46;line-height:1.5;display:flex;gap:8px;align-items:flex-start;}
   .run-note .tx{display:block;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+
+  /* ---------- 手账式备注 ---------- */
+  .journal-sheet{padding:8px 14px 12px;max-height:78%;display:flex;flex-direction:column;}
+  .journal-head{display:flex;align-items:center;gap:9px;padding:2px 4px 8px;flex:0 0 auto;}
+  .journal-date{font-family:"Kaiti SC","STKaiti","KaiTi",cursive;font-size:20px;font-weight:700;color:#8A5A3B;letter-spacing:.5px;}
+  .journal-date small{font-size:12px;color:#A88E76;margin-left:3px;font-weight:400;}
+  .journal-item{font-size:11.5px;color:#6B655B;background:#EFE9DA;padding:3px 9px;border-radius:999px;white-space:nowrap;}
+  .journal-paper{position:relative;background-color:#FCF7E8;border:1px solid #E4D6B8;border-radius:4px;
+    padding:20px 15px 12px;box-shadow:0 3px 10px rgba(90,70,40,.10);
+    background-image:repeating-linear-gradient(to bottom,transparent 0,transparent 29px,#E6DCC4 30px);
+    background-position:0 20px;overflow-y:auto;flex:1 1 auto;min-height:0;}
+  .journal-tape{position:absolute;top:-9px;left:calc(50% - 34px);width:68px;height:19px;
+    background:rgba(196,168,110,.42);transform:rotate(-2deg);border-radius:2px;}
+  .journal-tape::after{content:"";position:absolute;inset:0;
+    background:repeating-linear-gradient(90deg,rgba(255,255,255,.16) 0 3px,transparent 3px 6px);}
+  .journal-meta{font-family:"Kaiti SC","STKaiti","KaiTi",cursive;font-size:12.5px;color:#9A7B5A;margin-bottom:4px;}
+  .journal-text{width:100%;min-height:62px;border:none;background:transparent;resize:vertical;
+    font-family:"Kaiti SC","STKaiti","KaiTi",cursive;font-size:16px;line-height:30px;color:#4A3C2A;padding:0;outline:none;}
+  .journal-text::placeholder{color:#B8A98C;}
+  .journal-stamps{display:flex;gap:7px;flex-wrap:wrap;margin:4px 0 12px;}
+  .stamp{width:34px;height:34px;border-radius:50%;border:1.5px dashed #C7B394;background:#FFFDF5;
+    font-size:17px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;}
+  .stamp.on{background:#F3E3C3;border:2px solid #B4803A;transform:rotate(-6deg);}
+  .photo-grid{display:grid;grid-template-columns:repeat(3,78px);gap:8px;}
+  .photo-cell{position:relative;width:78px;height:78px;border-radius:4px;overflow:hidden;background:#EFE9DA;
+    border:1px solid #E4D6B8;box-shadow:1px 2px 5px rgba(60,45,25,.15);}
+  .photo-cell img{width:100%;height:100%;object-fit:cover;display:block;cursor:pointer;}
+  .photo-add{display:flex;flex-direction:column;align-items:center;justify-content:center;color:#9A7B5A;
+    font-size:11px;gap:2px;border:1px dashed #C7B394;background:#FFFDF5;cursor:pointer;}
+  .photo-add b{font-size:24px;font-weight:400;line-height:1;}
+  .photo-del{position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:50%;
+    background:rgba(40,30,20,.62);color:#fff;font-size:13px;line-height:17px;text-align:center;cursor:pointer;}
+  .journal-tip{font-size:11px;color:#A08B70;margin-top:9px;line-height:1.5;}
+  .photo-view img{width:100%;border-radius:8px;display:block;}
+  .recnote.journal{display:block;-webkit-line-clamp:unset;background:#FCF7E8;border:1px solid #E4D6B8;
+    border-left:3px solid #B4803A;font-family:"Kaiti SC","STKaiti","KaiTi",cursive;
+    font-size:13px;color:#5A4834;line-height:1.6;}
+  .rec-photos{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;}
+  .rec-photos img{width:52px;height:52px;object-fit:cover;border-radius:4px;border:1px solid #E4D6B8;cursor:pointer;}
   .tbtn{padding:10px 14px;border-radius:10px;border:none;background:transparent;color:var(--primary);font-size:14px;font-weight:600;cursor:pointer;}
   .tbtn.plain{color:var(--on-surface-variant);font-weight:500;}
   .tbtn.danger{color:var(--error);}
@@ -358,17 +397,28 @@ const state = {
   itemFilterTag: 0,
 };
 
-function addRec(itemId, start, end, note, targetMin){
+function addRec(itemId, start, end, note, targetMin, photos){
   state.records.push({
     id: recSeq++, itemId, start, end: end||null, note: note||'',
+    photos: photos ? photos.slice() : [],
     targetMin: targetMin||0,
     remindAt: targetMin ? start + targetMin*60000 : null
   });
 }
 
+// 手账示例图：内联 SVG，原型文件自包含，双击 HTML 即可看到效果
+function demoPhoto(kind){
+  const art = {
+    book:'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="#EFE7D5"/><rect x="34" y="52" width="132" height="96" rx="4" fill="#FFFDF7" stroke="#B9A98E" stroke-width="2"/><path d="M100 52v96" stroke="#B9A98E" stroke-width="2"/><g stroke="#C9BCA4" stroke-width="3" stroke-linecap="round"><path d="M48 74h40M48 88h40M48 102h32M112 74h40M112 88h40M112 102h34"/></g><rect x="26" y="146" width="148" height="20" rx="3" fill="#D9CBB0"/></svg>',
+    desk:'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="#E9E3D6"/><rect x="28" y="44" width="144" height="92" rx="6" fill="#3C4641"/><rect x="36" y="52" width="128" height="76" rx="2" fill="#9FB8A5"/><g fill="#E8F0E9" opacity=".85"><rect x="46" y="62" width="52" height="6" rx="3"/><rect x="46" y="76" width="82" height="6" rx="3"/><rect x="46" y="90" width="64" height="6" rx="3"/><rect x="46" y="104" width="74" height="6" rx="3"/></g><rect x="74" y="136" width="52" height="8" rx="3" fill="#B9A98E"/><rect x="60" y="144" width="80" height="5" rx="2" fill="#C9BCA4"/><circle cx="160" cy="150" r="18" fill="#F6F1E6" stroke="#B9A98E" stroke-width="2"/><path d="M160 140v-8M160 140c6 0 9 4 9 9" fill="none" stroke="#8A7A62" stroke-width="2" stroke-linecap="round"/></svg>'
+  };
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(art[kind] || art.book);
+}
+
 // 今日
 addRec(4, D0 + 8*HOUR,        D0 + 8.75*HOUR, '地铁上听播客', 0);
-addRec(1, D0 + 9*HOUR,        D0 + 11.5*HOUR, '改支付回调的 bug，中途被会议打断 20 分钟', 45);
+addRec(1, D0 + 9*HOUR,        D0 + 11.5*HOUR, '改支付回调的 bug，中途被会议打断 20 分钟', 45,
+       [demoPhoto('desk'), demoPhoto('book')]);
 addRec(2, D0 + 14*HOUR,       D0 + 15*HOUR, '周会：对齐下季度目标', 60);
 addRec(3, D0 + 21*HOUR,       D0 + 22*HOUR, '', 30);
 // 过去 40 天随机记录
@@ -764,9 +814,12 @@ function viewRecords(){
             <div class="small ellipsis" style="margin-top:1px">
               ${hm(r.start)} - ${r.end==null?'现在':hm(r.end)}${r.remindAt ? (' · ' + (r.targetMin>0 ? '目标'+r.targetMin+'分' : hm(r.remindAt)+' 提醒') + (((r.end==null?now:r.end) >= r.remindAt)?' ✓':' 未达')) : ''}
             </div>
-            ${r.note
-              ? `<div class="recnote" onclick="event.stopPropagation();openNoteSheet(${r.id})">${esc(r.note)}</div>`
-              : `<div class="recnote add" onclick="event.stopPropagation();openNoteSheet(${r.id}, true)">＋ 加一句备注</div>`}
+            ${(r.note || (r.photos||[]).length || r.mood)
+              ? `<div class="recnote journal" onclick="event.stopPropagation();openNoteSheet(${r.id})">
+                   ${r.mood ? `<span style="float:right;font-size:16px;line-height:1">${(MOODS.find(m=>m.id===r.mood)||{}).icon||''}</span>` : ''}${esc(r.note) || '（只有图片）'}
+                   ${(r.photos||[]).length ? `<div class="rec-photos">${r.photos.map((p,i)=>`<img src="${p}" onclick="event.stopPropagation();viewSavedPhoto(${r.id},${i})">`).join('')}</div>` : ''}
+                 </div>`
+              : `<div class="recnote add" onclick="event.stopPropagation();openNoteSheet(${r.id}, true)">＋ 写手账 / 加图片</div>`}
           </div>
           <div style="font-size:13px;font-weight:500;white-space:nowrap">${human(dur)}</div>
           <div class="del-ic" onclick="event.stopPropagation();askDeleteRecord(${r.id})">
@@ -1587,11 +1640,32 @@ function openBackupSheet(){
       </div>
     </div>`);
 }
+/** 导出结构与原生 App（BackupJson.kt / core.js）一致，两端备份互通。 */
+function backupPayload(){
+  return {
+    schemaVersion: 3,
+    exportedAt: Date.now(),
+    tags: state.tags,
+    items: state.items,
+    records: state.records.map(r=>({
+      id:r.id, itemId:r.itemId, start:r.start, end:r.end, note:r.note||'',
+      photos:r.photos||[], targetMin:r.targetMin||0, remindAt:r.remindAt||null
+    })),
+    plans: state.plans,
+    planDocs: state.planDocs
+  };
+}
 function doExportBackup(){
   state.lastBackupAt = Date.now();
   const d = new Date();
   const name = 'TimeBook-备份-'+d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())
              +'-'+pad(d.getHours())+pad(d.getMinutes())+'.json';
+  const blob = new Blob([JSON.stringify(backupPayload(), null, 2)], {type:'application/json;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(()=>URL.revokeObjectURL(url), 1500);
   openBackupSheet();
   toast('已导出 ' + name);
 }
@@ -1621,9 +1695,51 @@ function askRestore(){
       </div>
     </div>`);
 }
+/** 返回 true 表示导入成功；只覆盖数据字段，保留 Tab / 展开状态等界面状态 */
+function applyBackupData(data){
+  if (!data || !Array.isArray(data.tags) || !Array.isArray(data.items) || !Array.isArray(data.records)){
+    toast('不是 TimeBook 备份文件（缺少标签/事项/记录）');
+    return false;
+  }
+  state.tags = data.tags;
+  state.items = data.items;
+  state.records = data.records.map(r=>({
+    id:r.id, itemId:r.itemId, start:r.start, end:r.end, note:r.note||'',
+    photos:Array.isArray(r.photos)?r.photos:[], targetMin:r.targetMin||0,
+    remindAt:r.remindAt||null
+  }));
+  state.plans = Array.isArray(data.plans) ? data.plans : [];
+  state.planDocs = Array.isArray(data.planDocs) ? data.planDocs : [];
+  tagSeq = Math.max(0, ...state.tags.map(t=>t.id)) + 1;
+  itemSeq = Math.max(0, ...state.items.map(i=>i.id)) + 1;
+  recSeq = Math.max(0, ...state.records.map(r=>r.id)) + 1;
+  state.lastBackupAt = Date.now();
+  return true;
+}
 function doRestore(){
-  closeDialog();
-  toast('原型不真的读文件；正式 App 选文件后整体覆盖并提示恢复了多少条');
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.json,application/json';
+  input.style.display = 'none';
+  document.body.appendChild(input);
+  input.addEventListener('change', function(){
+    const f = input.files && input.files[0];
+    if (!f){ input.remove(); return; }
+    const reader = new FileReader();
+    reader.onload = function(){
+      input.remove();
+      let data;
+      try { data = JSON.parse(String(reader.result)); }
+      catch(e){ toast('文件不是有效的 JSON'); return; }
+      if (!applyBackupData(data)) return;
+      closeDialog();
+      render();
+      toast('已恢复：'+state.tags.length+' 标签 / '+state.items.length+' 事项 / '+state.records.length+' 条记录');
+    };
+    reader.onerror = function(){ input.remove(); toast('读取文件失败'); };
+    reader.readAsText(f, 'utf-8');
+  });
+  input.click();
 }
 
 /* ---------- 事项页 ---------- */
@@ -1810,8 +1926,17 @@ function stopTimer(){
   openNoteSheet(run.id, true, hit);
 }
 
-/* ---------------- 每次执行的备注 ---------------- */
+/* ---------------- 手账式备注（文字 + 贴纸 + 图片） ---------------- */
 const NOTE_WORDS = ['顺利', '被打断', '走神了', '状态不错', '有点累'];
+const MOODS = [
+  {id:'happy', icon:'☺', label:'顺利'},
+  {id:'focus', icon:'✦', label:'专注'},
+  {id:'tired', icon:'☁', label:'有点累'},
+  {id:'block', icon:'⚡', label:'被打断'}
+];
+let noteDraftPhotos = [];
+let noteDraftMood = '';
+let currentNoteRecId = null;
 
 function openNoteSheet(recId, fresh, hint){
   const r = state.records.find(x=>x.id===recId);
@@ -1819,31 +1944,40 @@ function openNoteSheet(recId, fresh, hint){
   const it = itemById(r.itemId);
   const running = r.end == null;
   const dur = (running ? Date.now() : r.end) - r.start;
+  const d = new Date(r.start);
+  const dateText = (d.getMonth()+1)+'月'+d.getDate()+'日 · 周'+'日一二三四五六'[d.getDay()];
+  noteDraftPhotos = (r.photos||[]).slice();
+  noteDraftMood = r.mood || '';
+  currentNoteRecId = recId;
   mountDialog(`
-    <div class="sheet" onclick="event.stopPropagation()">
+    <div class="sheet journal-sheet" onclick="event.stopPropagation()">
       <div class="grab"></div>
-      <div class="row gap8">
-        <span class="dot" style="background:${it?it.color:'#9E9E9E'}"></span>
-        <span style="font-size:14.5px;font-weight:600">${it?esc(it.name):'已删除事项'}</span>
+      <div class="journal-head">
+        <span class="journal-date">${dateText}</span>
         <span class="grow"></span>
-        <span class="small" style="white-space:nowrap">${hm(r.start)} - ${running?'现在':hm(r.end)}</span>
+        <span class="journal-item">${it?esc(it.name):'已删除事项'}</span>
       </div>
-      <div class="small" style="margin-top:5px">
-        ${running ? '计时中 · 已用 ' : '已记录 '}<b style="color:var(--on-surface)">${human(dur)}</b>${hint||''}
+      <div class="journal-paper">
+        <div class="journal-tape"></div>
+        <div class="journal-meta">${hm(r.start)} - ${running?'现在':hm(r.end)} · ${running?'已用':'专注'} ${human(dur)}${hint||''}</div>
+        <textarea class="journal-text" id="note-text" placeholder="这一段时间在做什么？像写手账一样记一句…">${esc(r.note)}</textarea>
+        <div class="journal-stamps">
+          ${MOODS.map(m=>`<button class="stamp ${noteDraftMood===m.id?'on':''}" data-mood="${m.id}" title="${m.label}" onclick="pickMood('${m.id}')">${m.icon}</button>`).join('')}
+          <span class="small" style="align-self:center;margin-left:2px">今天的状态</span>
+        </div>
+        <div class="photo-grid" id="note-photos"></div>
+        <input type="file" id="note-file" accept="image/*" multiple style="display:none" onchange="pickNotePhotos(this.files)">
+        <div class="journal-tip">贴一张截图或照片，回看时更容易想起当时在做什么。图片会随备份一起带走。</div>
+        <div class="note-words" style="margin-top:8px">
+          ${NOTE_WORDS.map(w=>`<button class="chip" onclick="appendNoteWord('${w}')">${w}</button>`).join('')}
+        </div>
       </div>
-      <h3 style="margin-top:12px">${fresh ? '这一段时间在做什么？' : '备注'}</h3>
-      <div class="small" style="margin-top:4px">一句就够，之后回看时更容易想起当时的情况。</div>
-      <div style="margin-top:10px">
-        <textarea class="input" id="note-text" placeholder="比如：改支付回调的 bug，中途被会议打断 20 分钟">${esc(r.note)}</textarea>
-      </div>
-      <div class="note-words">
-        ${NOTE_WORDS.map(w=>`<button class="chip" onclick="appendNoteWord('${w}')">${w}</button>`).join('')}
-      </div>
-      <div class="row gap8" style="margin-top:12px">
-        <button class="btn" onclick="saveRecNote(${recId})">保存备注</button>
+      <div class="row gap8" style="margin-top:10px;flex:0 0 auto">
+        <button class="btn" onclick="saveRecNote(${recId})">保存这一页</button>
         <button class="btn-mid" onclick="closeDialog()">${fresh?'先不写':'取消'}</button>
       </div>
     </div>`, 'sheet-wrap');
+  renderNotePhotos();
   setTimeout(()=>{
     const el = document.getElementById('note-text');
     if (el){
@@ -1851,6 +1985,75 @@ function openNoteSheet(recId, fresh, hint){
       try{ el.setSelectionRange(el.value.length, el.value.length); }catch(e){}
     }
   }, 90);
+}
+
+function renderNotePhotos(){
+  const box = document.getElementById('note-photos');
+  if (!box) return;
+  const photos = noteDraftPhotos.map((src,i)=>`
+    <div class="photo-cell">
+      <img src="${src}" onclick="viewNotePhoto(${i})">
+      <span class="photo-del" onclick="removeNotePhoto(${i})">×</span>
+    </div>`).join('');
+  box.innerHTML = photos + `
+    <div class="photo-cell photo-add" onclick="document.getElementById('note-file').click()">
+      <b>＋</b><span>加图片</span>
+    </div>`;
+}
+
+function pickMood(id){
+  noteDraftMood = (noteDraftMood === id) ? '' : id;
+  document.querySelectorAll('.journal-stamps .stamp').forEach(el=>{
+    el.classList.toggle('on', el.getAttribute('data-mood') === noteDraftMood);
+  });
+}
+
+function pickNotePhotos(files){
+  const arr = Array.from(files||[]);
+  if (!arr.length) return;
+  let left = arr.length;
+  arr.forEach(f=>{
+    const reader = new FileReader();
+    reader.onload = function(){
+      noteDraftPhotos.push(String(reader.result));
+      if (--left === 0) renderNotePhotos();
+    };
+    reader.onerror = function(){ if (--left === 0) renderNotePhotos(); };
+    reader.readAsDataURL(f);
+  });
+  document.getElementById('note-file').value = '';
+}
+
+function removeNotePhoto(i){
+  noteDraftPhotos.splice(i,1);
+  renderNotePhotos();
+}
+
+function viewNotePhoto(i){
+  const src = noteDraftPhotos[i];
+  if (!src) return;
+  mountDialog(`
+    <div class="dialog photo-view" onclick="event.stopPropagation()">
+      <img src="${src}">
+      <div class="dialog-actions">
+        <button class="tbtn plain" onclick="openNoteSheet(currentNoteRecId)">返回</button>
+      </div>
+    </div>`);
+}
+
+/** 记录页点已保存的图片：不进草稿，直接看大图 */
+function viewSavedPhoto(recId, i){
+  const r = state.records.find(x=>x.id===recId);
+  const src = r && (r.photos||[])[i];
+  if (!src) return;
+  mountDialog(`
+    <div class="dialog photo-view" onclick="event.stopPropagation()">
+      <img src="${src}">
+      <div class="dialog-actions">
+        <button class="tbtn plain" onclick="closeDialog()">关闭</button>
+        <button class="tbtn" onclick="openNoteSheet(${recId})">编辑手账</button>
+      </div>
+    </div>`);
 }
 
 function appendNoteWord(w){
@@ -1869,8 +2072,10 @@ function saveRecNote(recId){
   const el = document.getElementById('note-text');
   const v = (el ? el.value : '').trim();
   r.note = v;
+  r.photos = noteDraftPhotos.slice();
+  r.mood = noteDraftMood;
   closeDialog(); render();
-  toast(v ? '备注已保存' : '备注已清空');
+  toast(v || r.photos.length ? '手账已保存' : '手账已清空');
 }
 
 /* ---------------- 目标时长 & 到点提醒 ---------------- */
@@ -2216,8 +2421,9 @@ function openRecordDialog(recId){
       <div id="rec-hint" class="small" style="margin:12px 0 14px;color:var(--primary)"></div>
 
       <div class="field">
-        <label>备注（可选，建议记一句当时的情况）</label>
-        <input class="input" id="rec-note" value="${r?esc(r.note):''}" placeholder="比如：和客户对需求，改了三版" />
+        <label>手账（文字 + 贴纸 + 图片）</label>
+        <div class="selectbtn" onclick="${r?`openNoteSheet(${r.id})`:`toast('先保存这条记录，再回来写手账')`}">${r && (r.note||(r.photos||[]).length) ? '✎ 已写手账，点此查看 / 编辑' : '＋ 写手账 / 贴图片'}</div>
+        <div class="small" style="margin-top:5px">${r?'手账内容随这条记录一起保存。':'补录保存后，回到记录页点「写手账」即可添加。'}</div>
       </div>
 
       <div class="dialog-actions">
@@ -2261,7 +2467,6 @@ function updateRecHint(){
 }
 function saveRecord(){
   const itemId = Number(document.getElementById('sel-item').value);
-  const note = document.getElementById('rec-note').value.trim();
   const t = readRecTimes();
   if (!itemId){ toast('请先选择事项'); return; }
   if (!t){ toast('请填写日期和开始时间'); return; }
@@ -2269,10 +2474,10 @@ function saveRecord(){
 
   if (editingRecId){
     const r = state.records.find(x=>x.id===editingRecId);
-    r.itemId = itemId; r.start = t.start; r.end = t.end; r.note = note;
+    r.itemId = itemId; r.start = t.start; r.end = t.end;
   } else {
     const id = recIdNext();
-    state.records.push({id, itemId, start: t.start, end: t.end, note});
+    state.records.push({id, itemId, start: t.start, end: t.end, note:'', photos:[]});
     if (t.end) toast('已补录 ' + human(t.end - t.start));
   }
   closeDialog(); render();

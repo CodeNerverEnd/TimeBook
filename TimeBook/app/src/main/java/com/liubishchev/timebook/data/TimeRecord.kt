@@ -34,6 +34,8 @@ data class TimeRecord(
     val startAt: Long,
     val endAt: Long? = null,
     val note: String = "",
+    /** 手账心情贴纸：'' / happy / focus / tired / block。 */
+    val mood: String = "",
     val targetMinutes: Int = 0,
     val remindAt: Long? = null
 ) {

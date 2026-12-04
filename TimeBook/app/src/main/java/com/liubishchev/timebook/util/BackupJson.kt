@@ -1,5 +1,6 @@
 package com.liubishchev.timebook.util
 
+import android.content.Context
 import com.liubishchev.timebook.data.AppDatabase
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,10 +17,13 @@ import org.json.JSONObject
  */
 object BackupJson {
 
-    /** 当前备份格式版本：3 = 加入了计划档案（每期总结 + 归档快照）。 */
-    const val SCHEMA_VERSION = 3
+    /** 当前备份格式版本：4 = 加入手账（心情贴纸 + 图片，图片以 data URI 内嵌）。 */
+    const val SCHEMA_VERSION = 4
 
-    suspend fun build(db: AppDatabase): String {
+    /**
+     * @param context 只为读取手账图片文件；不写任何文件。
+     */
+    suspend fun build(context: Context, db: AppDatabase): String {
         val root = JSONObject()
         root.put("app", "TimeBook")
         root.put("schemaVersion", SCHEMA_VERSION)
@@ -84,6 +88,7 @@ object BackupJson {
             })
         }
 
+        val photosByRecord = db.recordPhotoDao().findAll().groupBy { it.recordId }
         val recordsArray = JSONArray()
         db.timeRecordDao().findAll().forEach { record ->
             recordsArray.put(JSONObject().apply {
@@ -92,8 +97,14 @@ object BackupJson {
                 put("startAt", record.startAt)
                 if (record.endAt == null) put("endAt", JSONObject.NULL) else put("endAt", record.endAt)
                 put("note", record.note)
+                put("mood", record.mood)
                 put("targetMinutes", record.targetMinutes)
                 if (record.remindAt == null) put("remindAt", JSONObject.NULL) else put("remindAt", record.remindAt)
+                val photosArray = JSONArray()
+                photosByRecord[record.id].orEmpty().forEach { photo ->
+                    PhotoStore.toDataUri(context, photo.file)?.let { photosArray.put(it) }
+                }
+                put("photos", photosArray)
             })
         }
 

@@ -2,6 +2,7 @@ package com.liubishchev.timebook.ui
 
 import android.app.AlarmManager
 import android.app.Application
+import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,6 +11,7 @@ import com.liubishchev.timebook.data.AppDatabase
 import com.liubishchev.timebook.data.ItemTag
 import com.liubishchev.timebook.data.PlanDoc
 import com.liubishchev.timebook.data.PlanTarget
+import com.liubishchev.timebook.data.RecordPhoto
 import com.liubishchev.timebook.data.Tag
 import com.liubishchev.timebook.data.TaskItem
 import com.liubishchev.timebook.data.TimeRecord
@@ -17,6 +19,7 @@ import com.liubishchev.timebook.timer.TimerService
 import com.liubishchev.timebook.util.AutoBackup
 import com.liubishchev.timebook.util.BackupJson
 import com.liubishchev.timebook.util.BackupPrefs
+import com.liubishchev.timebook.util.PhotoStore
 import com.liubishchev.timebook.util.PlanPeriod
 import com.liubishchev.timebook.util.TimeFormat
 import com.liubishchev.timebook.util.computePlan
@@ -45,6 +48,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val tagDao = db.tagDao()
     private val planDao = db.planTargetDao()
     private val planDocDao = db.planDocDao()
+    private val photoDao = db.recordPhotoDao()
 
     /** 数据量是「一个人一辈子」级别，直接全量放内存，统计和列表都不必再查库。 */
     val items: StateFlow<List<TaskItem>> =
@@ -68,6 +72,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         .map { links ->
             links.groupBy({ it.itemId }, { it.tagId })
         }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** 手账图片索引：Map<记录id, 图片列表>，界面按记录取。 */
+    val photos: StateFlow<Map<Long, List<RecordPhoto>>> = photoDao.observeAll()
+        .map { list -> list.groupBy({ it.recordId }, { it }) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     /** 全局唯一的进行中记录。 */
@@ -169,14 +178,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _stoppedRecordId.value = null
     }
 
-    /** 只改备注，不动时间、不碰提醒；进行中的记录也能改。 */
-    fun updateRecordNote(id: Long, note: String) {
+    /**
+     * 保存手账页：文字 + 心情贴纸 + 图片增删。
+     * 只动这几个字段，不动时间、不碰提醒；进行中的记录也能写。
+     *
+     * 图片先由 NoteSheet 放在草稿里，只有点「保存这一页」才落盘；
+     * 取消不会留下孤儿文件。
+     */
+    fun updateRecordNote(
+        id: Long,
+        note: String,
+        mood: String,
+        newUris: List<Uri>,
+        removedFiles: List<String>
+    ) {
         val text = note.trim()
         viewModelScope.launch {
             val record = recordDao.findById(id) ?: return@launch
-            if (record.note == text) return@launch
-            recordDao.update(record.copy(note = text))
-            notify(if (text.isEmpty()) "备注已清空" else "备注已保存")
+            val current = photoDao.findByRecord(id)
+            val left = PhotoStore.MAX_PER_RECORD - current.size + removedFiles.size
+            val toAdd = newUris.take(maxOf(0, left))
+            val added = PhotoStore.addFromUris(getApplication(), id, toAdd, current.size)
+
+            if (removedFiles.isNotEmpty()) {
+                photoDao.deleteFiles(id, removedFiles)
+                PhotoStore.deleteFiles(getApplication(), removedFiles)
+            }
+            if (added.isNotEmpty()) photoDao.insertAll(added)
+            recordDao.update(record.copy(note = text, mood = mood))
+
+            val count = current.size - removedFiles.size + added.size
+            notify(
+                when {
+                    count > 0 -> "手账已保存 · $count 张图片"
+                    text.isNotEmpty() -> "手账已保存"
+                    else -> "手账已清空"
+                }
+            )
         }
     }
 
@@ -243,6 +281,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteRecord(id: Long) {
         viewModelScope.launch {
+            val photos = photoDao.findByRecord(id)
+            photoDao.deleteByRecord(id)
+            PhotoStore.deleteFiles(getApplication(), photos.map { it.file })
             recordDao.deleteById(id)
             if (recordDao.findRunning() == null) {
                 runCatching { TimerService.stop(getApplication()) }
@@ -352,6 +393,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteItem(item: TaskItem) {
         viewModelScope.launch {
             planDao.deleteByRef(item.id, PlanTarget.TYPE_ITEM)
+            // 外键会级联删记录与图片索引，但文件本身得先手动清掉
+            recordDao.findAll().filter { it.itemId == item.id }.forEach { record ->
+                val photos = photoDao.findByRecord(record.id)
+                photoDao.deleteByRecord(record.id)
+                PhotoStore.deleteFiles(getApplication(), photos.map { it.file })
+            }
             itemDao.delete(item)
             if (recordDao.findRunning() == null) {
                 runCatching { TimerService.stop(getApplication()) }
@@ -470,7 +517,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * 导出备份。**直查 DAO**，不依赖界面 Flow 是否已经收到数据
      * （刚启动就点导出时，Flow 可能还是空列表，会把备份导成空文件）。
      */
-    suspend fun exportJson(): String = BackupJson.build(db)
+    suspend fun exportJson(): String = BackupJson.build(getApplication(), db)
 
     /** 上次备份时间（毫秒；0 = 从未备份）。 */
     fun lastBackupAt(): Long = BackupPrefs.lastBackupAt(getApplication())
@@ -553,18 +600,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
 
+                // v4 备份才有 mood / photos；老备份里没有就当空，手账文字照旧恢复
+                val photosByRecord = HashMap<Long, List<String>>()
                 val newRecords = ArrayList<TimeRecord>(recordsArray.length())
                 for (i in 0 until recordsArray.length()) {
                     val o = recordsArray.getJSONObject(i)
                     val endAt = if (o.isNull("endAt")) null else o.optLong("endAt")
                     val remindAt = if (o.isNull("remindAt")) null else o.optLong("remindAt")
+                    val recordId = o.optLong("id")
+                    val photosArray = o.optJSONArray("photos")
+                    if (photosArray != null && photosArray.length() > 0) {
+                        val uris = ArrayList<String>()
+                        for (j in 0 until photosArray.length()) {
+                            val uri = photosArray.optString(j)
+                            if (uri.startsWith("data:image/")) uris.add(uri)
+                        }
+                        if (uris.isNotEmpty()) {
+                            photosByRecord[recordId] = uris.take(PhotoStore.MAX_PER_RECORD)
+                        }
+                    }
                     newRecords.add(
                         TimeRecord(
-                            id = o.optLong("id"),
+                            id = recordId,
                             itemId = o.optLong("itemId"),
                             startAt = o.optLong("startAt"),
                             endAt = endAt,
                             note = o.optString("note"),
+                            mood = o.optString("mood"),
                             targetMinutes = o.optInt("targetMinutes", 0),
                             remindAt = remindAt
                         )
@@ -578,6 +640,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 db.withTransaction {
+                    photoDao.deleteAll()
                     recordDao.deleteAll()
                     tagDao.deleteAllLinks()
                     itemDao.deleteAll()
@@ -600,13 +663,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
 
+                // 图片在库外，事务成功后才换文件：先清旧图，再把备份里的 data URI 落盘
+                PhotoStore.deleteAllFiles(getApplication())
+                val restoredPhotos = ArrayList<RecordPhoto>()
+                photosByRecord.forEach { (recordId, uris) ->
+                    uris.forEachIndexed { index, uri ->
+                        PhotoStore.addFromDataUri(getApplication(), recordId, uri, index)
+                            ?.let { restoredPhotos.add(it) }
+                    }
+                }
+                if (restoredPhotos.isNotEmpty()) photoDao.insertAll(restoredPhotos)
+
                 // 导入的数据可能带着一条「进行中」的记录，按它重新挂服务与提醒
                 if (recordDao.findRunning() == null) {
                     runCatching { TimerService.stop(getApplication()) }
                 } else {
                     runCatching { TimerService.start(getApplication()) }
                 }
-                notify("导入完成：${newItems.size} 个事项 / ${newTags.size} 个标签 / ${newRecords.size} 条记录")
+                notify(
+                    "导入完成：${newItems.size} 个事项 / ${newTags.size} 个标签 / " +
+                        "${newRecords.size} 条记录 / ${restoredPhotos.size} 张手账图片"
+                )
             } catch (e: Exception) {
                 notify("导入失败：${e.message ?: "文件格式不正确"}")
             }

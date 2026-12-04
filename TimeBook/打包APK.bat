@@ -4,7 +4,7 @@ setlocal
 rem ============================================================
 rem  TimeBook 一键打包脚本
 rem  用法：双击本文件，或在命令行执行  打包APK.bat
-rem  产物：dist\TimeBook-1.2.apk
+rem  产物：dist\TimeBook-1.3.apk
 rem ============================================================
 
 set "ROOT=%~dp0"
@@ -43,8 +43,8 @@ if errorlevel 1 (
 )
 
 if not exist dist mkdir dist
-copy /y "app\build\outputs\apk\release\app-release.apk" "dist\TimeBook-1.2.apk" >nul
+copy /y "app\build\outputs\apk\release\app-release.apk" "dist\TimeBook-1.3.apk" >nul
 echo.
-echo [OK] 打包完成: %ROOT%dist\TimeBook-1.2.apk
+echo [OK] 打包完成: %ROOT%dist\TimeBook-1.3.apk
 echo      把这个文件发到手机上安装即可（需允许"安装未知来源应用"）。
 pause

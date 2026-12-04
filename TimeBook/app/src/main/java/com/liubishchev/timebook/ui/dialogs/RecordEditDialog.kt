@@ -1,5 +1,7 @@
 package com.liubishchev.timebook.ui.dialogs
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,13 +11,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.liubishchev.timebook.data.TaskItem
@@ -51,6 +54,7 @@ fun RecordEditDialog(
     initial: TimeRecord?,
     items: List<TaskItem>,
     defaultItemId: Long? = null,
+    onOpenJournal: () -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (itemId: Long, startAt: Long, endAt: Long, note: String) -> Unit
 ) {
@@ -69,7 +73,6 @@ fun RecordEditDialog(
     var startMinute by remember { mutableIntStateOf(startRef.minute) }
     var endHour by remember { mutableIntStateOf(endRef.hour) }
     var endMinute by remember { mutableIntStateOf(endRef.minute) }
-    var note by remember { mutableStateOf(initial?.note ?: "") }
 
     var itemMenuOpen by remember { mutableStateOf(false) }
     var pickingStart by remember { mutableStateOf(false) }
@@ -205,20 +208,34 @@ fun RecordEditDialog(
 
                 Spacer(Modifier.height(14.dp))
 
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text("备注（可选，建议记一句当时的情况）") },
-                    placeholder = { Text("比如：和客户对需求，改了三版") },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                // 备注统一走手账页：文字、心情贴纸、图片都在一起写
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .clickable { onOpenJournal() }
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        text = if (initial == null) {
+                            "＋ 写手账 / 贴图片（先保存这条记录，再回来写）"
+                        } else if (initial.note.isNotBlank() || initial.mood.isNotBlank()) {
+                            "✎ 已写手账，点此查看 / 编辑"
+                        } else {
+                            "＋ 写手账 / 贴图片"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
 
                 Spacer(Modifier.height(4.dp))
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(selectedItemId, startAt, endAt, note) },
+                onClick = { onConfirm(selectedItemId, startAt, endAt, initial?.note.orEmpty()) },
                 enabled = duration > 0L && selectedItemId > 0L
             ) { Text("保存") }
         },

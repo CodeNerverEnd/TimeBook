@@ -10,9 +10,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [
         TaskItem::class, TimeRecord::class, Tag::class, ItemTag::class,
-        PlanTarget::class, PlanDoc::class
+        PlanTarget::class, PlanDoc::class, RecordPhoto::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -22,6 +22,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun tagDao(): TagDao
     abstract fun planTargetDao(): PlanTargetDao
     abstract fun planDocDao(): PlanDocDao
+    abstract fun recordPhotoDao(): RecordPhotoDao
 
     companion object {
         private const val DB_NAME = "timebook.db"
@@ -130,6 +131,30 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v5 -> v6：备注升级成手账页（心情贴纸 + 图片）。
+         *
+         * - time_record 加 mood 列，老记录为空 = 没贴纸，界面照旧显示文字。
+         * - 新增 record_photo 表，只存文件名和顺序，图片实体在 App 私有目录。
+         * - 外键 ON DELETE CASCADE：删记录 / 删事项时图片索引跟着走，
+         *   实体文件由 ViewModel 在删除前清掉。
+         */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `time_record` ADD COLUMN `mood` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `record_photo` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`recordId` INTEGER NOT NULL, " +
+                        "`file` TEXT NOT NULL, " +
+                        "`sortOrder` INTEGER NOT NULL, " +
+                        "FOREIGN KEY(`recordId`) REFERENCES `time_record`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_record_photo_recordId` ON `record_photo` (`recordId`)")
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -140,7 +165,9 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(
+                        MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6
+                    )
                     .build()
                     .also { instance = it }
             }

@@ -1,6 +1,8 @@
 package com.liubishchev.timebook.ui.records
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -47,20 +50,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.liubishchev.timebook.data.Tag
 import com.liubishchev.timebook.data.TaskItem
 import com.liubishchev.timebook.data.TimeRecord
 import com.liubishchev.timebook.ui.AppViewModel
 import com.liubishchev.timebook.ui.components.EmptyHint
 import com.liubishchev.timebook.ui.components.TagChip
+import com.liubishchev.timebook.ui.dialogs.JOURNAL_MOODS
 import com.liubishchev.timebook.ui.dialogs.NoteSheet
 import com.liubishchev.timebook.ui.dialogs.PickDateDialog
+import com.liubishchev.timebook.ui.dialogs.PhotoViewer
 import com.liubishchev.timebook.ui.dialogs.RecordEditDialog
+import com.liubishchev.timebook.util.PhotoStore
 import com.liubishchev.timebook.util.TimeFormat
 import com.liubishchev.timebook.util.overlapMillis
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 @Composable
@@ -70,6 +82,7 @@ fun RecordScreen(vm: AppViewModel) {
     val now by vm.now.collectAsState()
     val tags by vm.tags.collectAsState()
     val tagIdsByItem by vm.tagIdsByItem.collectAsState()
+    val photos by vm.photos.collectAsState()
     val tagById = tags.associateBy { it.id }
 
     var epochDay by rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
@@ -78,6 +91,7 @@ fun RecordScreen(vm: AppViewModel) {
     var deleting by remember { mutableStateOf<TimeRecord?>(null) }
     var pickingDate by remember { mutableStateOf(false) }
     var noteEditing by remember { mutableStateOf<TimeRecord?>(null) }
+    var viewingPhoto by remember { mutableStateOf<String?>(null) }
 
     val date = LocalDate.ofEpochDay(epochDay)
     val dayStart = TimeFormat.atStartOfDay(date)
@@ -102,6 +116,7 @@ fun RecordScreen(vm: AppViewModel) {
             title = "补录时间",
             initial = null,
             items = activeItems,
+            onOpenJournal = { vm.notify("先保存这条记录，再回来写手账") },
             onDismiss = { adding = false },
             onConfirm = { itemId, startAt, endAt, note ->
                 vm.addRecord(itemId, startAt, endAt, note)
@@ -115,6 +130,10 @@ fun RecordScreen(vm: AppViewModel) {
             title = "编辑记录",
             initial = record,
             items = items,
+            onOpenJournal = {
+                editing = null
+                noteEditing = record
+            },
             onDismiss = { editing = null },
             onConfirm = { itemId, startAt, endAt, note ->
                 vm.updateRecord(record.copy(itemId = itemId, startAt = startAt, endAt = endAt, note = note))
@@ -158,6 +177,8 @@ fun RecordScreen(vm: AppViewModel) {
             endAt = end,
             now = now,
             initialNote = record.note,
+            initialMood = record.mood,
+            initialPhotos = photos[record.id].orEmpty(),
             fresh = false,
             goalHint = if (end != null && remindAt != null) {
                 if (end >= remindAt) "，目标达成 ✓" else "，未到目标"
@@ -165,7 +186,17 @@ fun RecordScreen(vm: AppViewModel) {
                 null
             },
             onDismiss = { noteEditing = null },
-            onSave = { text -> vm.updateRecordNote(record.id, text) }
+            onSave = { text, mood, newUris, removedFiles ->
+                vm.updateRecordNote(record.id, text, mood, newUris, removedFiles)
+            }
+        )
+    }
+
+    viewingPhoto?.let { file ->
+        PhotoViewer(
+            model = file,
+            onDismiss = { viewingPhoto = null },
+            onEditJournal = { noteEditing = noteEditing ?: records.firstOrNull { r -> photos[r.id].orEmpty().any { it.file == file } } }
         )
     }
 
@@ -222,10 +253,12 @@ fun RecordScreen(vm: AppViewModel) {
                         record = record,
                         item = itemById[record.itemId],
                         tags = tagIdsByItem[record.itemId].orEmpty().mapNotNull { tagById[it] },
+                        photos = photos[record.id].orEmpty().map { it.file },
                         now = now,
                         onClick = { editing = record },
                         onDelete = { deleting = record },
-                        onNoteClick = { noteEditing = record }
+                        onNoteClick = { noteEditing = record },
+                        onPhotoClick = { viewingPhoto = it }
                     )
                 }
             }
@@ -247,10 +280,12 @@ private fun RecordRow(
     record: TimeRecord,
     item: TaskItem?,
     tags: List<Tag>,
+    photos: List<String>,
     now: Long,
     onClick: () -> Unit,
     onDelete: () -> Unit,
-    onNoteClick: () -> Unit
+    onNoteClick: () -> Unit,
+    onPhotoClick: (String) -> Unit
 ) {
     Card(
         modifier = Modifier
@@ -321,49 +356,60 @@ private fun RecordRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                // 备注单独成块：一眼分清「几点到几点」和「当时在做什么」
-                val hasNote = record.note.isNotBlank()
-                Spacer(Modifier.height(if (hasNote) 5.dp else 3.dp))
-                Row(
+                // 手账：纸页感 + 心情贴纸 + 图片缩略图
+                val hasJournal = record.note.isNotBlank() || record.mood.isNotBlank() || photos.isNotEmpty()
+                Spacer(Modifier.height(if (hasJournal) 6.dp else 3.dp))
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            if (hasNote) {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                            } else {
-                                Color.Transparent
-                            }
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (hasJournal) Color(0xFFFCF7E8) else Color.Transparent)
+                        .then(
+                            if (hasJournal) {
+                                Modifier.border(1.dp, Color(0xFFE4D6B8), RoundedCornerShape(6.dp))
+                            } else Modifier
                         )
-                        .clickable { onNoteClick() },
-                    verticalAlignment = Alignment.CenterVertically
+                        .clickable { onNoteClick() }
                 ) {
-                    if (hasNote) {
-                        Box(
-                            Modifier
-                                .width(2.dp)
-                                .fillMaxHeight()
-                                .background(MaterialTheme.colorScheme.outlineVariant)
-                        )
-                    }
-                    Text(
-                        text = if (hasNote) record.note else "＋ 加一句备注",
+                    Row(
                         modifier = Modifier.padding(
-                            start = if (hasNote) 8.dp else 0.dp,
-                            end = 4.dp,
-                            top = if (hasNote) 5.dp else 0.dp,
-                            bottom = if (hasNote) 5.dp else 0.dp
+                            start = if (hasJournal) 9.dp else 0.dp,
+                            end = 6.dp,
+                            top = if (hasJournal) 6.dp else 0.dp,
+                            bottom = if (hasJournal) 4.dp else 0.dp
                         ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (hasNote) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                        },
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (hasJournal) {
+                            Box(
+                                Modifier
+                                    .width(3.dp)
+                                    .height(18.dp)
+                                    .background(Color(0xFFB4803A))
+                            )
+                            Spacer(Modifier.width(7.dp))
+                        }
+                        Text(
+                            text = when {
+                                record.note.isNotBlank() -> record.note
+                                photos.isNotEmpty() -> "（只有图片）"
+                                else -> "＋ 写手账 / 加图片"
+                            },
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (hasJournal) Color(0xFF5A4834)
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        JOURNAL_MOODS.firstOrNull { it.id == record.mood }?.let { mood ->
+                            Spacer(Modifier.width(4.dp))
+                            Text(mood.icon, fontSize = 16.sp)
+                        }
+                    }
+                    if (photos.isNotEmpty()) {
+                        PhotoStrip(photos, onPhotoClick)
+                    }
                 }
             }
 
@@ -379,6 +425,41 @@ private fun RecordRow(
                     contentDescription = "删除",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+    }
+}
+
+/** 手账卡片底部的图片缩略图，点开看大图。 */
+@Composable
+private fun PhotoStrip(files: List<String>, onClick: (String) -> Unit) {
+    val context = LocalContext.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 9.dp, end = 6.dp, bottom = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        files.forEach { file ->
+            var bitmap by remember(file) { mutableStateOf<ImageBitmap?>(null) }
+            LaunchedEffect(file) {
+                bitmap = withContext(Dispatchers.IO) { PhotoStore.decodeFile(context, file) }
+            }
+            Box(
+                Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color(0xFFEFE9DA))
+                    .clickable { onClick(file) }
+            ) {
+                bitmap?.let { image ->
+                    Image(
+                        bitmap = image,
+                        contentDescription = "手账图片",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
             }
         }
     }

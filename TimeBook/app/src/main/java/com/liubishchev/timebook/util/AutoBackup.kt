@@ -36,7 +36,7 @@ object AutoBackup {
         tree: Uri,
         now: Long = System.currentTimeMillis()
     ): String {
-        val json = BackupJson.build(AppDatabase.get(context))
+        val json = BackupJson.build(context, AppDatabase.get(context))
         val name = BackupJson.fileName(now)
         val resolver = context.contentResolver
         val parent = treeDocumentUri(tree)

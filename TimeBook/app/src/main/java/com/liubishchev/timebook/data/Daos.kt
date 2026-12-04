@@ -193,3 +193,30 @@ interface TimeRecordDao {
     @Query("DELETE FROM time_record")
     suspend fun deleteAll()
 }
+
+/** 手账图片索引。图片文件本身由 PhotoStore 管，这里只管「哪条记录有哪些图、什么顺序」。 */
+@Dao
+interface RecordPhotoDao {
+
+    @Query("SELECT * FROM record_photo ORDER BY recordId ASC, sortOrder ASC, id ASC")
+    fun observeAll(): Flow<List<RecordPhoto>>
+
+    /** 导出备份时直查用。 */
+    @Query("SELECT * FROM record_photo ORDER BY recordId ASC, sortOrder ASC, id ASC")
+    suspend fun findAll(): List<RecordPhoto>
+
+    @Query("SELECT * FROM record_photo WHERE recordId = :recordId ORDER BY sortOrder ASC, id ASC")
+    suspend fun findByRecord(recordId: Long): List<RecordPhoto>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(photos: List<RecordPhoto>)
+
+    @Query("DELETE FROM record_photo WHERE recordId = :recordId AND file IN (:files)")
+    suspend fun deleteFiles(recordId: Long, files: List<String>)
+
+    @Query("DELETE FROM record_photo WHERE recordId = :recordId")
+    suspend fun deleteByRecord(recordId: Long)
+
+    @Query("DELETE FROM record_photo")
+    suspend fun deleteAll()
+}

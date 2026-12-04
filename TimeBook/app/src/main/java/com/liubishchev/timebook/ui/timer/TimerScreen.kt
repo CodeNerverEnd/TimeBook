@@ -69,6 +69,7 @@ fun TimerScreen(vm: AppViewModel) {
     val now by vm.now.collectAsState()
     val tags by vm.tags.collectAsState()
     val tagIdsByItem by vm.tagIdsByItem.collectAsState()
+    val photos by vm.photos.collectAsState()
     val tagById = tags.associateBy { it.id }
 
     var showRecordDialog by remember { mutableStateOf(false) }
@@ -109,6 +110,7 @@ fun TimerScreen(vm: AppViewModel) {
             title = "补录时间",
             initial = null,
             items = activeItems,
+            onOpenJournal = { vm.notify("先保存这条记录，再回来写手账") },
             onDismiss = { showRecordDialog = false },
             onConfirm = { itemId, startAt, endAt, note ->
                 vm.addRecord(itemId, startAt, endAt, note)
@@ -142,6 +144,8 @@ fun TimerScreen(vm: AppViewModel) {
             endAt = endAt,
             now = now,
             initialNote = noteRecord.note,
+            initialMood = noteRecord.mood,
+            initialPhotos = photos[noteRecord.id].orEmpty(),
             fresh = endAt != null,
             goalHint = if (endAt != null && remindAt != null) {
                 if (endAt >= remindAt) "，目标达成 ✓" else "，未到目标"
@@ -149,7 +153,9 @@ fun TimerScreen(vm: AppViewModel) {
                 null
             },
             onDismiss = { noteTargetId = null },
-            onSave = { text -> vm.updateRecordNote(noteRecord.id, text) }
+            onSave = { text, mood, newUris, removedFiles ->
+                vm.updateRecordNote(noteRecord.id, text, mood, newUris, removedFiles)
+            }
         )
     }
 

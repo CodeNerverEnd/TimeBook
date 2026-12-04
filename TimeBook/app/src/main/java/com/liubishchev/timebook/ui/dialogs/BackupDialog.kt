@@ -64,6 +64,7 @@ fun BackupDialog(vm: AppViewModel, onDismiss: () -> Unit) {
     val tags by vm.tags.collectAsState()
     val items by vm.items.collectAsState()
     val records by vm.records.collectAsState()
+    val photos by vm.photos.collectAsState()
     val links by vm.tagIdsByItem.collectAsState()
     val planTargets by vm.planTargets.collectAsState()
     val planDocs by vm.planDocs.collectAsState()
@@ -161,6 +162,7 @@ fun BackupDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                         BackupLine("事项", "${items.size} 个")
                         BackupLine("标签关联", "${links.values.sumOf { it.size }} 条")
                         BackupLine("记录", "${records.size} 条")
+                        BackupLine("手账图片", "${photos.values.sumOf { it.size }} 张", strong = true)
                         Spacer(Modifier.height(6.dp))
                         BackupLine(
                             text = "计划目标",
@@ -253,7 +255,8 @@ fun BackupDialog(vm: AppViewModel, onDismiss: () -> Unit) {
 
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "导出的是一个 JSON 文件，里面包含标签、事项、记录、计划目标、每期总结和归档快照。" +
+                    text = "导出的是一个 JSON 文件，里面包含标签、事项、记录、手账文字与心情贴纸、" +
+                        "手账图片（压缩后内嵌）、计划目标、每期总结和归档快照。" +
                         "换手机前把文件发到微信或网盘，再在新手机上「从文件恢复」即可；" +
                         "卸载 App 会连备份一起删掉，注意先转出去。",
                     style = MaterialTheme.typography.bodySmall,
