@@ -258,6 +258,7 @@ fun BackupDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                     text = "导出的是一个 JSON 文件，里面包含标签、事项、记录、手账文字与心情贴纸、" +
                         "手账图片（压缩后内嵌）、计划目标、每期总结和归档快照。" +
                         "换手机前把文件发到微信或网盘，再在新手机上「从文件恢复」即可；" +
+                        "恢复时默认增量合并，也可以选覆盖导入。" +
                         "卸载 App 会连备份一起删掉，注意先转出去。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -271,12 +272,24 @@ fun BackupDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                     ) {
                         Column(Modifier.padding(12.dp)) {
                             Text(
-                                text = "导入会整体覆盖本机现有的标签、事项、记录、计划目标和计划总结，当前数据不可恢复。建议先导出一份。",
+                                text = "增量合并：只补进本机没有的内容，本机现有数据一条都不删、不改。" +
+                                    "重复的记录自动跳过；计划目标冲突时保留本机的。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFF7A5410)
                             )
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "覆盖导入会清空本机现有的标签、事项、记录、手账图片、计划目标和总结，" +
+                                    "换成文件里的内容，当前数据不可恢复。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(8.dp))
                             Row {
+                                TextButton(onClick = {
+                                    vm.importMerge(text)
+                                    pendingImport = null
+                                }) { Text("增量合并（推荐）") }
                                 TextButton(onClick = {
                                     vm.importJson(text)
                                     pendingImport = null

@@ -18,6 +18,8 @@ import com.liubishchev.timebook.data.TimeRecord
 import com.liubishchev.timebook.timer.TimerService
 import com.liubishchev.timebook.util.AutoBackup
 import com.liubishchev.timebook.util.BackupJson
+import com.liubishchev.timebook.util.BackupMerger
+import com.liubishchev.timebook.util.BackupParser
 import com.liubishchev.timebook.util.BackupPrefs
 import com.liubishchev.timebook.util.PhotoStore
 import com.liubishchev.timebook.util.PlanPeriod
@@ -36,9 +38,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.json.JSONArray
 import java.time.LocalDate
-import org.json.JSONObject
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -526,118 +526,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun importJson(text: String) {
         viewModelScope.launch {
             try {
-                val root = JSONObject(text)
-                val itemsArray = root.optJSONArray("items") ?: JSONArray()
-                val recordsArray = root.optJSONArray("records") ?: JSONArray()
-                val tagsArray = root.optJSONArray("tags") ?: JSONArray()
-                val linksArray = root.optJSONArray("itemTags") ?: JSONArray()
-                val plansArray = root.optJSONArray("plans") ?: JSONArray()
-                val docsArray = root.optJSONArray("planDocs") ?: JSONArray()
-
-                // 兼容 v2 备份（只有 tagId、没有 targetType）：一律按标签级目标导入
-                val newPlans = ArrayList<PlanTarget>(plansArray.length())
-                for (i in 0 until plansArray.length()) {
-                    val o = plansArray.getJSONObject(i)
-                    val type = o.optString("targetType", PlanTarget.TYPE_TAG)
-                    newPlans.add(
-                        PlanTarget(
-                            refId = o.optLong("refId", o.optLong("tagId")),
-                            targetType = if (type == PlanTarget.TYPE_ITEM) type else PlanTarget.TYPE_TAG,
-                            periodType = o.optString("periodType"),
-                            periodKey = o.optString("periodKey"),
-                            targetMinutes = o.optInt("targetMinutes", 0)
-                        )
-                    )
-                }
-
-                // v3 才有计划档案；v2 备份里没有就跳过，计划目标照旧恢复
-                val newDocs = ArrayList<PlanDoc>(docsArray.length())
-                for (i in 0 until docsArray.length()) {
-                    val o = docsArray.getJSONObject(i)
-                    val snapshot = o.optJSONObject("snapshot")
-                    newDocs.add(
-                        PlanDoc(
-                            periodType = o.optString("periodType"),
-                            periodKey = o.optString("periodKey"),
-                            status = o.optString("status", PlanDoc.STATUS_CLOSED),
-                            summary = o.optString("summary"),
-                            closedAt = if (o.isNull("closedAt")) null else o.optLong("closedAt"),
-                            snapshotJson = snapshot?.toString().orEmpty()
-                        )
-                    )
-                }
-
-                val newTags = ArrayList<Tag>(tagsArray.length())
-                for (i in 0 until tagsArray.length()) {
-                    val o = tagsArray.getJSONObject(i)
-                    newTags.add(
-                        Tag(
-                            id = o.optLong("id"),
-                            name = o.optString("name"),
-                            colorArgb = o.optInt("colorArgb", AppDatabase.DEFAULT_TAG_COLOR),
-                            note = o.optString("note"),
-                            archived = o.optBoolean("archived", false),
-                            createdAt = o.optLong("createdAt", System.currentTimeMillis()),
-                            sortOrder = o.optInt("sortOrder", 0)
-                        )
-                    )
-                }
-
-                val newItems = ArrayList<TaskItem>(itemsArray.length())
-                for (i in 0 until itemsArray.length()) {
-                    val o = itemsArray.getJSONObject(i)
-                    newItems.add(
-                        TaskItem(
-                            id = o.optLong("id"),
-                            name = o.optString("name"),
-                            colorArgb = o.optInt("colorArgb", DEFAULT_ITEM_COLOR),
-                            note = o.optString("note"),
-                            archived = o.optBoolean("archived", false),
-                            createdAt = o.optLong("createdAt", System.currentTimeMillis()),
-                            sortOrder = o.optInt("sortOrder", 0),
-                            targetMinutes = o.optInt("targetMinutes", 0)
-                        )
-                    )
-                }
-
-                // v4 备份才有 mood / photos；老备份里没有就当空，手账文字照旧恢复
-                val photosByRecord = HashMap<Long, List<String>>()
-                val newRecords = ArrayList<TimeRecord>(recordsArray.length())
-                for (i in 0 until recordsArray.length()) {
-                    val o = recordsArray.getJSONObject(i)
-                    val endAt = if (o.isNull("endAt")) null else o.optLong("endAt")
-                    val remindAt = if (o.isNull("remindAt")) null else o.optLong("remindAt")
-                    val recordId = o.optLong("id")
-                    val photosArray = o.optJSONArray("photos")
-                    if (photosArray != null && photosArray.length() > 0) {
-                        val uris = ArrayList<String>()
-                        for (j in 0 until photosArray.length()) {
-                            val uri = photosArray.optString(j)
-                            if (uri.startsWith("data:image/")) uris.add(uri)
-                        }
-                        if (uris.isNotEmpty()) {
-                            photosByRecord[recordId] = uris.take(PhotoStore.MAX_PER_RECORD)
-                        }
-                    }
-                    newRecords.add(
-                        TimeRecord(
-                            id = recordId,
-                            itemId = o.optLong("itemId"),
-                            startAt = o.optLong("startAt"),
-                            endAt = endAt,
-                            note = o.optString("note"),
-                            mood = o.optString("mood"),
-                            targetMinutes = o.optInt("targetMinutes", 0),
-                            remindAt = remindAt
-                        )
-                    )
-                }
-
-                val newLinks = ArrayList<ItemTag>(linksArray.length())
-                for (i in 0 until linksArray.length()) {
-                    val o = linksArray.getJSONObject(i)
-                    newLinks.add(ItemTag(o.optLong("itemId"), o.optLong("tagId")))
-                }
+                val parsed = BackupParser.parse(text)
+                val newTags = parsed.tags
+                val newItems = parsed.items
+                val newLinks = parsed.links
+                val newRecords = parsed.records.map { it.record }
+                val newPlans = parsed.plans
+                val newDocs = parsed.docs
 
                 db.withTransaction {
                     photoDao.deleteAll()
@@ -666,9 +561,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 图片在库外，事务成功后才换文件：先清旧图，再把备份里的 data URI 落盘
                 PhotoStore.deleteAllFiles(getApplication())
                 val restoredPhotos = ArrayList<RecordPhoto>()
-                photosByRecord.forEach { (recordId, uris) ->
-                    uris.forEachIndexed { index, uri ->
-                        PhotoStore.addFromDataUri(getApplication(), recordId, uri, index)
+                parsed.records.forEach { pr ->
+                    pr.photos.forEachIndexed { index, uri ->
+                        PhotoStore.addFromDataUri(getApplication(), pr.record.id, uri, index)
                             ?.let { restoredPhotos.add(it) }
                     }
                 }
@@ -686,6 +581,108 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             } catch (e: Exception) {
                 notify("导入失败：${e.message ?: "文件格式不正确"}")
+            }
+        }
+    }
+
+    /**
+     * 增量合并导入：**只新增，不删除、不覆盖本机已有数据**。
+     *
+     * 口径见 [BackupMerger.merge]，与桌面版 `mergeData` 一致。
+     *
+     * @param preferImport 计划目标冲突时以导入文件为准（默认 false = 保留本机）
+     */
+    fun importMerge(text: String, preferImport: Boolean = false) {
+        viewModelScope.launch {
+            try {
+                val parsed = BackupParser.parse(text)
+                val result = db.withTransaction {
+                    val localTags = tagDao.findAll()
+                    val localItems = itemDao.findAll()
+                    val localLinks = tagDao.findAllLinks()
+                    val localRecords = recordDao.findAll()
+                    val localPlans = planDao.findAll()
+                    val localDocs = planDocDao.findAll()
+
+                    val merged = BackupMerger.merge(
+                        localTags = localTags,
+                        localItems = localItems,
+                        localLinks = localLinks,
+                        localRecords = localRecords,
+                        localPlans = localPlans,
+                        localDocs = localDocs,
+                        incoming = parsed,
+                        preferImport = preferImport
+                    )
+
+                    // 占位 id（负数）→ 数据库分配的真实 id
+                    val tagRealIds = HashMap<Long, Long>()
+                    merged.newTags.forEach { t ->
+                        val real = tagDao.insert(t.copy(id = 0L))
+                        tagRealIds[t.id] = real
+                    }
+                    val itemRealIds = HashMap<Long, Long>()
+                    merged.newItems.forEach { it ->
+                        val real = itemDao.insert(it.copy(id = 0L))
+                        itemRealIds[it.id] = real
+                    }
+                    fun realTag(id: Long): Long = tagRealIds[id] ?: id
+                    fun realItem(id: Long): Long = itemRealIds[id] ?: id
+
+                    // 关联、计划目标里的占位 id 换成真实 id
+                    val links = merged.newLinks.map { ItemTag(realItem(it.itemId), realTag(it.tagId)) }
+                    if (links.isNotEmpty()) tagDao.linkAll(links)
+
+                    // 记录逐条插入：要把「备份里的记录下标 → 真实记录 id」对上，才能落图片
+                    val recordIds = ArrayList<Long>(merged.newRecords.size)
+                    merged.newRecords.forEach { r ->
+                        recordIds.add(recordDao.insert(r.copy(itemId = realItem(r.itemId))))
+                    }
+
+                    val plans = merged.newPlans.map { p ->
+                        if (p.targetType == PlanTarget.TYPE_ITEM) p.copy(refId = realItem(p.refId))
+                        else p.copy(refId = realTag(p.refId))
+                    }
+                    if (plans.isNotEmpty()) planDao.upsertAll(plans)
+                    if (merged.plansToOverwrite.isNotEmpty()) {
+                        planDao.upsertAll(
+                            merged.plansToOverwrite.map { p ->
+                                if (p.targetType == PlanTarget.TYPE_ITEM) p.copy(refId = realItem(p.refId))
+                                else p.copy(refId = realTag(p.refId))
+                            }
+                        )
+                    }
+                    if (merged.newDocs.isNotEmpty()) planDocDao.upsertAll(merged.newDocs)
+                    if (merged.docsToUpdate.isNotEmpty()) planDocDao.upsertAll(merged.docsToUpdate)
+
+                    merged to recordIds
+                }
+
+                val (merged, recordIds) = result
+                // 图片在库外，事务成功后才落盘；本机原有图片一个都不动
+                val addedPhotos = ArrayList<RecordPhoto>()
+                merged.photosByNewRecord.forEach { (index, uris) ->
+                    val recordId = recordIds.getOrNull(index) ?: return@forEach
+                    uris.forEachIndexed { order, uri ->
+                        PhotoStore.addFromDataUri(getApplication(), recordId, uri, order)
+                            ?.let { addedPhotos.add(it) }
+                    }
+                }
+                if (addedPhotos.isNotEmpty()) photoDao.insertAll(addedPhotos)
+
+                val r = merged.report
+                notify(
+                    "合并完成：新增 ${r.itemsAdded} 事项 / ${r.tagsAdded} 标签 / " +
+                        "${r.recordsAdded} 记录 / ${r.plansAdded} 计划目标 / " +
+                        "${r.docsAdded} 计划档案 / ${addedPhotos.size} 张图片；" +
+                        "跳过重复 ${r.recordsSkipped} 条" +
+                        if (r.plansConflict > 0) {
+                            "；${r.plansConflict} 条计划目标冲突" +
+                                if (preferImport) "已按文件覆盖" else "已保留本机"
+                        } else ""
+                )
+            } catch (e: Exception) {
+                notify("合并失败：${e.message ?: "文件格式不正确"}")
             }
         }
     }
