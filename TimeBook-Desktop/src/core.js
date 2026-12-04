@@ -346,7 +346,7 @@ function duePeriods(data, now) {
 
 /* ---------------------------------------------------------------- 备份 */
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 /** 本地数据 → 备份 JSON（与安卓版同格式，手机可直接导入） */
 function buildBackup(data, now) {
@@ -395,6 +395,9 @@ function parseBackup(raw) {
     startAt: Number(r.startAt),
     endAt: r.endAt == null || r.endAt === '' ? null : Number(r.endAt),
     note: String(r.note || ''),
+    // v4 起的手账字段：原样保留，桌面端暂不展示，但导回安卓时不能丢
+    mood: String(r.mood || ''),
+    photos: Array.isArray(r.photos) ? r.photos.map(String) : [],
     targetMinutes: Number(r.targetMinutes || 0),
     remindAt: r.remindAt == null || r.remindAt === '' ? null : Number(r.remindAt)
   })).filter(r => r.itemId && r.startAt);
