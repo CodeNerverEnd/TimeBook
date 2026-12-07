@@ -348,6 +348,21 @@ function duePeriods(data, now) {
 
 const SCHEMA_VERSION = 4;
 
+/** 手账心情贴纸，取值与安卓端 JOURNAL_MOODS 一致，两端互导才对得上。 */
+const MOODS = [
+  { key: 'happy', icon: '☺', label: '顺利' },
+  { key: 'focus', icon: '✦', label: '专注' },
+  { key: 'tired', icon: '☁', label: '有点累' },
+  { key: 'block', icon: '⚡', label: '被打断' }
+];
+
+/** 一条手账最多九张图，与安卓端 PhotoStore.MAX_PER_RECORD 一致。 */
+const MAX_PHOTOS = 9;
+
+function moodOf(key) {
+  return MOODS.find(m => m.key === key) || null;
+}
+
 /** 本地数据 → 备份 JSON（与安卓版同格式，手机可直接导入） */
 function buildBackup(data, now) {
   return {
@@ -397,7 +412,7 @@ function parseBackup(raw) {
     note: String(r.note || ''),
     // v4 起的手账字段：原样保留，桌面端暂不展示，但导回安卓时不能丢
     mood: String(r.mood || ''),
-    photos: Array.isArray(r.photos) ? r.photos.map(String) : [],
+    photos: Array.isArray(r.photos) ? r.photos.map(String).slice(0, MAX_PHOTOS) : [],
     targetMinutes: Number(r.targetMinutes || 0),
     remindAt: r.remindAt == null || r.remindAt === '' ? null : Number(r.remindAt)
   })).filter(r => r.itemId && r.startAt);
@@ -611,7 +626,7 @@ function mergeData(local, incoming, opts) {
 }
 
 const TB_CORE = {
-  DAY, SCHEMA_VERSION,
+  DAY, SCHEMA_VERSION, MOODS, MAX_PHOTOS, moodOf,
   clockText, humanText, hmText, dateLabel,
   startOfDay, endOfDay, endOf, overlapMillis,
   statsRange, statsLabel, computeStats,

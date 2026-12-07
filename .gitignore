@@ -16,6 +16,7 @@ TimeBook/keystore.properties
 # Electron
 TimeBook-Desktop/node_modules/
 TimeBook-Desktop/.shot-*.png
+TimeBook-Desktop/.smoke-userdata/
 dist-desktop/win-unpacked/
 dist-desktop/old/
 dist-desktop/.icon-ico/

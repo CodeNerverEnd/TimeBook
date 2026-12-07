@@ -99,6 +99,53 @@
     return JSON.stringify(TB.buildBackup(state.data, now()), null, 2);
   }
 
+  /**
+   * 导出用：把记录里的图片文件名换成 data URI（安卓端只认 data URI）。
+   * 读不到的图片直接跳过，不让一张坏图毁掉整份备份。
+   */
+  async function backupTextWithPhotos() {
+    const records = [];
+    for (const r of state.data.records) {
+      const names = Array.isArray(r.photos) ? r.photos : [];
+      if (!names.length) { records.push({ ...r, photos: [] }); continue; }
+      const uris = [];
+      for (const n of names) {
+        try {
+          const res = await bridge.photoToDataUri(n);
+          if (res && res.ok && res.dataUri) uris.push(res.dataUri);
+        } catch (_) {}
+      }
+      records.push({ ...r, photos: uris });
+    }
+    const data = { ...state.data, records };
+    return JSON.stringify(TB.buildBackup(data, now()), null, 2);
+  }
+
+  /**
+   * 导入用：把备份里的 data URI 落盘成文件，记录里只留文件名。
+   * 与导出互为逆操作，保证 data.json 不会塞进几十 MB 的图片。
+   */
+  async function materializePhotos(records) {
+    for (const r of records) {
+      const list = Array.isArray(r.photos) ? r.photos : [];
+      if (!list.length) { r.photos = []; continue; }
+      const names = [];
+      for (const item of list.slice(0, TB.MAX_PHOTOS)) {
+        if (typeof item !== 'string' || !item.startsWith('data:image/')) {
+          // 已经是文件名（本机或其它来源），原样保留
+          if (typeof item === 'string' && item) names.push(item);
+          continue;
+        }
+        try {
+          const res = await bridge.photoSaveDataUri(r.id, item);
+          if (res && res.ok && res.name) names.push(res.name);
+        } catch (_) {}
+      }
+      r.photos = names;
+    }
+    return records;
+  }
+
   function backupName() {
     const d = new Date();
     const p = n => String(n).padStart(2, '0');
@@ -110,7 +157,7 @@
     const today = new Date().toDateString();
     if (localStorage.getItem('tb:autoBackupDay') === today) return;
     try {
-      const r = await bridge.autoBackup(backupText());
+      const r = await bridge.autoBackup(await backupTextWithPhotos());
       if (r.ok) {
         localStorage.setItem('tb:autoBackupDay', today);
         state.lastBackupAt = now();
@@ -163,6 +210,8 @@
       startAt: t,
       endAt: null,
       note: '',
+      mood: '',
+      photos: [],
       targetMinutes: item.targetMinutes > 0 ? item.targetMinutes : 0,
       remindAt: item.targetMinutes > 0 ? t + item.targetMinutes * 60000 : null
     };
@@ -270,7 +319,9 @@
             <button class="btn ghost" data-act="reminder">设本次提醒</button>
           </div>
           <div class="rc-note" data-act="note-running">${ICONS.note}
-            <span class="${rec.note ? '' : 'ph'}">${rec.note ? esc(rec.note) : '＋ 记一句：现在在做什么、进展如何'}</span></div>
+            <span class="${rec.note ? '' : 'ph'}">${rec.note ? esc(rec.note) : '＋ 写手账：现在在做什么、进展如何'}</span>
+            ${TB.moodOf(rec.mood) ? `<span class="jmood">${TB.moodOf(rec.mood).icon}</span>` : ''}
+            ${Array.isArray(rec.photos) && rec.photos.length ? `<span class="jcount">${rec.photos.length} 张图</span>` : ''}</div>
         </div>`;
     } else {
       runCard =
@@ -305,7 +356,7 @@
         <div class="tl-body" data-act="edit-record" data-id="${r.id}">
           <span class="dot" style="background:${argb(it.colorArgb)}"></span>
           <div class="grow"><div class="tl-nm">${esc(it.name)}</div>
-          <div class="tl-note">${r.note ? esc(r.note) : '<span style="color:#B3ADA2">未写备注</span>'}</div></div>
+          <div class="tl-note">${r.note ? esc(r.note) : '<span style="color:#B3ADA2">未写手账</span>'}${TB.moodOf(r.mood) ? ` <span class="jmood">${TB.moodOf(r.mood).icon}</span>` : ''}${Array.isArray(r.photos) && r.photos.length ? ` <span class="jcount">${r.photos.length} 张图</span>` : ''}</div></div>
           <div class="tl-dur">${r.endAt == null ? '进行中' : TB.humanText(TB.overlapMillis(r, todayStart, todayStart + TB.DAY, now()))}</div>
         </div></div>`;
     }).join('') : '<div class="empty">今天还没有记录</div>';
@@ -355,6 +406,21 @@
 
   /* ------------------------------------------------------------ 渲染：记录页 */
 
+  /** 记录行里的手账单元格：心情贴纸 + 文字 + 图片数量，点开进手账页。 */
+  function journalCell(r) {
+    const mood = TB.moodOf(r.mood);
+    const photos = Array.isArray(r.photos) ? r.photos.length : 0;
+    const has = !!(r.note || mood || photos);
+    if (!has) {
+      return `<div class="notecell empty" data-act="edit-note" data-id="${r.id}">＋ 写手账</div>`;
+    }
+    const parts = [];
+    if (mood) parts.push(`<span class="jmood" title="${esc(mood.label)}">${mood.icon}</span>`);
+    if (r.note) parts.push(`<span class="jtext">${esc(r.note)}</span>`);
+    if (photos) parts.push(`<span class="jcount">${ICONS.note.replace(/<svg/, '<svg width="11" height="11"')} ${photos}</span>`);
+    return `<div class="notecell jcell" data-act="edit-note" data-id="${r.id}">${parts.join('')}</div>`;
+  }
+
   function renderRecords() {
     const s = TB.startOfDay(state.recordDate);
     const e = s + TB.DAY;
@@ -373,7 +439,7 @@
           <b style="font-weight:600">${esc(it ? it.name : '已删除事项')}</b></div></td>
         <td style="width:130px"><div class="tagline">${tags.map(t => `<span class="chip"><span class="dot" style="width:5px;height:5px;background:${argb(t.colorArgb)}"></span>${esc(t.name)}</span>`).join('')}</div></td>
         <td class="mono" style="width:88px">${TB.humanText(TB.overlapMillis(r, s, e, now()))}</td>
-        <td><div class="notecell ${r.note ? '' : 'empty'}" data-act="edit-note" data-id="${r.id}">${r.note ? esc(r.note) : '＋ 加一句备注'}</div></td>
+        <td>${journalCell(r)}</td>
         <td style="width:76px;text-align:right"><button class="icon-btn" data-act="edit-record" data-id="${r.id}">${ICONS.edit}</button><button class="icon-btn" data-act="del-record" data-id="${r.id}">${ICONS.trash}</button></td>
       </tr>`;
     }).join('') : '<tr><td colspan="6"><div class="empty">这一天没有记录</div></td></tr>';
@@ -641,9 +707,9 @@
           </div></div>
 
         <div class="card" style="margin-top:12px"><div style="font-size:12.5px;font-weight:600;margin-bottom:6px">和手机互通</div>
-          <div class="small" style="line-height:1.8">桌面版导出的备份与安卓版<b>同格式</b>（schemaVersion 3）：<br>
+          <div class="small" style="line-height:1.8">桌面版导出的备份与安卓版<b>同格式</b>（schemaVersion ${TB.SCHEMA_VERSION}）：<br>
           手机「事项 → 备份与恢复 → 导出」的 json 可以直接在这里导入（默认按合并处理，不会清掉电脑上已有的记录），反之亦然。<br>
-          事项、标签、全部记录、每期计划目标、每期总结与归档快照都会一起带走。</div></div>
+          事项、标签、全部记录、手账文字与心情贴纸、手账图片、每期计划目标、每期总结与归档快照都会一起带走。</div></div>
 
         <div class="card" style="margin-top:12px"><div class="row">
           <div><div style="font-size:12.5px;font-weight:600">每日自动备份</div>
@@ -654,7 +720,8 @@
 
         <div class="card" style="margin-top:12px"><div style="font-size:12.5px;font-weight:600;margin-bottom:6px">直接复制也算备份</div>
           <div class="small" style="line-height:1.8">数据文件：<span class="selectable" style="word-break:break-all">${esc(info.dataFile || '%APPDATA%\\TimeBook\\data.json')}</span><br>
-          把这一个文件复制走，就是一份完整数据；覆盖回来即可还原。</div>
+          手账图片：<span class="selectable" style="word-break:break-all">${esc(info.photoDir || '%APPDATA%\\TimeBook\\photos')}</span><br>
+          把 data.json 和 photos 目录一起复制走，就是一份完整数据；覆盖回来即可还原。</div>
           <button class="btn sub sm" style="margin-top:10px" data-act="open-folder">打开数据文件夹</button></div>
       </div><div>
         <div class="side-card"><div class="sc-title">导出 / 导入</div>
@@ -708,25 +775,99 @@
 
   function openNoteDialog(rec, item, dur) {
     if (!rec) return;
-    openDialog(`${dlgHeader('这次做了什么？')}
-      <div class="dlg-sub">${esc(item ? item.name : '事项')} · ${TB.humanText(dur)}。备注不是必填，写一句当时的实际情况，以后回看更有用。</div>
-      <textarea class="textarea" id="noteInput" placeholder="比如：前半段顺利，后来被打断了…"></textarea>
-      <div class="quickwords">${['顺利', '被打断', '走神了', '状态不错', '有点累'].map(w => `<span class="qw" data-act="qw" data-w="${w}">${w}</span>`).join('')}</div>
-      <div class="dlg-foot"><button class="btn sub" data-act="skip-note">先不写</button>
-        <button class="btn" data-act="save-note" data-id="${rec.id}">保存备注</button></div>`, true);
-    setTimeout(() => { const el = $('noteInput'); if (el) el.focus(); }, 30);
+    openJournal(rec, { fresh: true, dur });
   }
 
   function openNoteOnly(recId) {
     const r = state.data.records.find(x => x.id === recId);
     if (!r) return;
-    openDialog(`${dlgHeader('备注')}
-      <div class="dlg-sub">${esc((itemById(r.itemId) || {}).name || '已删除事项')} · ${TB.hmText(r.startAt)} 开始 · ${TB.humanText(TB.endOf(r, now()) - r.startAt)}</div>
-      <textarea class="textarea" id="noteInput" placeholder="记一句当时的情况">${esc(r.note)}</textarea>
+    openJournal(r, { fresh: false });
+  }
+
+  /* ------------------------------------------------------------ 手账面板 */
+
+  /** 手账草稿：保存前不写进记录，取消就丢弃。 */
+  let journalDraft = null;
+
+  /**
+   * 手账页：米黄横线纸 + 心情贴纸 + 图片九宫格。
+   * 三个入口（结束计时 / 记录行 / 计时中）共用这一个，保证口径一致。
+   */
+  function openJournal(rec, opts) {
+    if (!rec) return;
+    const fresh = !!(opts && opts.fresh);
+    const item = itemById(rec.itemId);
+    const dur = opts && opts.dur != null ? opts.dur : TB.endOf(rec, now()) - rec.startAt;
+    journalDraft = {
+      id: rec.id,
+      note: rec.note || '',
+      mood: rec.mood || '',
+      photos: Array.isArray(rec.photos) ? rec.photos.slice() : [],
+      added: []          // 本次新加的图片，取消时要删掉
+    };
+    openDialog(`${dlgHeader(fresh ? '这次做了什么？' : '手账')}
+      <div class="dlg-sub">${esc(item ? item.name : '已删除事项')} · ${TB.hmText(rec.startAt)} 开始 · ${TB.humanText(dur)}</div>
+      <div class="journal-paper">
+        <div class="journal-tape"></div>
+        <div class="journal-stamp">${esc(TB.dateLabel(new Date(rec.startAt)))}</div>
+        <textarea class="journal-text" id="noteInput" placeholder="记一句当时的情况：做了什么、顺不顺利、被打断了吗…">${esc(journalDraft.note)}</textarea>
+        <div class="journal-moods" id="journalMoods">
+          ${TB.MOODS.map(m => `<span class="mood ${journalDraft.mood === m.key ? 'on' : ''}" data-act="pick-mood" data-m="${m.key}">
+            <i>${m.icon}</i>${esc(m.label)}</span>`).join('')}
+        </div>
+        <div class="journal-photos" id="journalPhotos"></div>
+      </div>
       <div class="quickwords">${['顺利', '被打断', '走神了', '状态不错', '有点累'].map(w => `<span class="qw" data-act="qw" data-w="${w}">${w}</span>`).join('')}</div>
-      <div class="dlg-foot"><button class="btn sub" data-act="close-dlg">取消</button>
-        <button class="btn" data-act="save-note-only" data-id="${r.id}">保存</button></div>`, true);
+      <div class="dlg-foot">
+        ${fresh ? '<button class="btn sub" data-act="skip-note">先不写</button>' : '<button class="btn sub" data-act="close-dlg">取消</button>'}
+        <button class="btn" data-act="save-journal">${fresh ? '保存手账' : '保存'}</button></div>`, true);
+    renderJournalPhotos();
     setTimeout(() => { const el = $('noteInput'); if (el) el.focus(); }, 30);
+  }
+
+  /** 渲染九宫格：缩略图走主进程读文件，点开看大图。 */
+  async function renderJournalPhotos() {
+    const box = $('journalPhotos');
+    if (!box || !journalDraft) return;
+    const cells = [];
+    journalDraft.photos.forEach((name, i) => {
+      cells.push(`<div class="jphoto" data-act="view-photo" data-i="${i}">
+        <img data-photo="${esc(name)}" alt="">
+        <button class="jdel" data-act="del-photo" data-i="${i}" title="删掉这张">${ICONS.x}</button>
+      </div>`);
+    });
+    if (journalDraft.photos.length < TB.MAX_PHOTOS) {
+      cells.push(`<button class="jadd" data-act="add-photo">${ICONS.plus}<span>加图片</span></button>`);
+    }
+    box.innerHTML = cells.join('');
+    // 缩略图按需读，读到再填 src
+    for (const img of box.querySelectorAll('img[data-photo]')) {
+      const name = img.dataset.photo;
+      try {
+        const res = await bridge.photoRead(name, true);
+        if (res && res.ok) img.src = res.dataUri;
+      } catch (_) {}
+    }
+  }
+
+  function viewJournalPhoto(index) {
+    if (!journalDraft) return;
+    const name = journalDraft.photos[index];
+    if (!name) return;
+    bridge.photoRead(name, false).then(res => {
+      if (!res || !res.ok) { toast('这张图片读不出来了'); return; }
+      openDialog(`${dlgHeader('手账图片')}
+        <div class="photo-view"><img src="${res.dataUri}" alt=""></div>
+        <div class="dlg-foot"><button class="btn" data-act="back-journal">返回</button></div>`, true);
+    }).catch(() => toast('这张图片读不出来了'));
+  }
+
+  /** 取消手账：本次新加的图片文件要删掉，否则会在 photos 目录里留孤儿。 */
+  function discardJournalDraft() {
+    if (!journalDraft) return;
+    const added = journalDraft.added || [];
+    journalDraft = null;
+    if (added.length) bridge.photoDelete(added);
   }
 
   let editingItem = null;
@@ -877,40 +1018,77 @@
       case 'stop': stopWithNote(); return;
       case 'pick': openSelectItem(); return;
       case 'reminder': openReminder(); return;
-      case 'close-dlg': closeDialog(); return;
+      case 'close-dlg': discardJournalDraft(); closeDialog(); return;
 
       case 'note-running': {
         const rec = runningRecord();
-        if (!rec) return;
-        openDialog(`${dlgHeader('记一句')}
-          <div class="dlg-sub">正在计时也能改，随时补。</div>
-          <textarea class="textarea" id="noteInput" placeholder="现在在做什么、卡在哪、进展如何">${esc(rec.note)}</textarea>
-          <div class="quickwords">${['顺利', '被打断', '走神了', '状态不错', '有点累'].map(w => `<span class="qw" data-act="qw" data-w="${w}">${w}</span>`).join('')}</div>
-          <div class="dlg-foot"><button class="btn sub" data-act="close-dlg">取消</button>
-            <button class="btn" data-act="save-note-running">保存</button></div>`, true);
-        setTimeout(() => { const x = $('noteInput'); if (x) x.focus(); }, 30);
+        if (rec) openJournal(rec, { fresh: false });
         return;
-      }
-      case 'save-note-running': {
-        const rec = runningRecord();
-        if (rec) { rec.note = $('noteInput').value.trim(); persist(); }
-        closeDialog(); render(true); toast('备注已保存'); return;
       }
       case 'qw': {
         const ta = $('noteInput');
         if (ta) { const w = el.dataset.w; ta.value = ta.value ? ta.value + '，' + w : w; ta.focus(); }
         return;
       }
-      case 'skip-note': closeDialog(); return;
-      case 'save-note': {
-        const rec = state.data.records.find(r => r.id === Number(id));
-        if (rec) { rec.note = $('noteInput').value.trim(); persist(); }
-        closeDialog(); render(true); toast('备注已保存'); return;
+      case 'skip-note': discardJournalDraft(); closeDialog(); return;
+
+      /* ---------------- 手账动作 ---------------- */
+      case 'pick-mood': {
+        if (!journalDraft) return;
+        const key = el.dataset.m;
+        journalDraft.mood = journalDraft.mood === key ? '' : key;   // 再点一次取消
+        [...document.querySelectorAll('#journalMoods .mood')].forEach(x =>
+          x.classList.toggle('on', x.dataset.m === journalDraft.mood));
+        return;
       }
-      case 'save-note-only': {
-        const rec = state.data.records.find(r => r.id === Number(id));
-        if (rec) { rec.note = $('noteInput').value.trim(); persist(); }
-        closeDialog(); render(true); toast('备注已保存'); return;
+      case 'add-photo': {
+        if (!journalDraft) return;
+        const room = TB.MAX_PHOTOS - journalDraft.photos.length;
+        if (room <= 0) { toast(`一条手账最多 ${TB.MAX_PHOTOS} 张图`); return; }
+        bridge.photoPick(journalDraft.id).then(res => {
+          if (!res || !res.ok) { if (res && res.error) toast(res.error); return; }
+          const add = res.names.slice(0, room);
+          journalDraft.photos.push(...add);
+          journalDraft.added.push(...add);
+          renderJournalPhotos();
+        }).catch(e => toast('加图片失败：' + e.message));
+        return;
+      }
+      case 'del-photo': {
+        if (!journalDraft) return;
+        const i = Number(el.dataset.i);
+        const name = journalDraft.photos[i];
+        if (!name) return;
+        journalDraft.photos.splice(i, 1);
+        // 本次新加的直接删文件；原有的留到保存时统一处理
+        const ai = journalDraft.added.indexOf(name);
+        if (ai >= 0) { journalDraft.added.splice(ai, 1); bridge.photoDelete([name]); }
+        else journalDraft.removed = (journalDraft.removed || []).concat(name);
+        renderJournalPhotos();
+        return;
+      }
+      case 'view-photo': viewJournalPhoto(Number(el.dataset.i)); return;
+      case 'back-journal': {
+        const rec = journalDraft && state.data.records.find(r => r.id === journalDraft.id);
+        if (rec) openJournal(rec, { fresh: false }); else closeDialog();
+        return;
+      }
+      case 'save-journal': {
+        if (!journalDraft) { closeDialog(); return; }
+        const rec = state.data.records.find(r => r.id === journalDraft.id);
+        if (!rec) { closeDialog(); return; }
+        const text = ($('noteInput') ? $('noteInput').value : '').trim();
+        const removed = journalDraft.removed || [];
+        rec.note = text;
+        rec.mood = journalDraft.mood;
+        rec.photos = journalDraft.photos.slice();
+        journalDraft = null;
+        if (removed.length) bridge.photoDelete(removed);
+        persist();
+        closeDialog();
+        render(true);
+        toast(text || rec.mood || rec.photos.length ? '手账已保存' : '手账已清空');
+        return;
       }
       case 'edit-note': openNoteOnly(Number(id)); return;
       case 'edit-record': {
@@ -922,9 +1100,11 @@
         const rid = Number(id);
         const rec = state.data.records.find(r => r.id === rid);
         if (!rec) return;
-        confirmDialog('删除这条记录？', `${TB.hmText(rec.startAt)} 开始 · ${TB.humanText(TB.endOf(rec, now()) - rec.startAt)}<br>删除后不可恢复。`, '删除', () => {
+        const photos = Array.isArray(rec.photos) ? rec.photos.slice() : [];
+        confirmDialog('删除这条记录？', `${TB.hmText(rec.startAt)} 开始 · ${TB.humanText(TB.endOf(rec, now()) - rec.startAt)}${photos.length ? `<br>手账里的 <b>${photos.length}</b> 张图片也会一起删掉。` : ''}<br>删除后不可恢复。`, '删除', () => {
           state.data.records = state.data.records.filter(r => r.id !== rid);
           if (state.runningId === rid) { state.runningId = null; pushRunning(); bridge.clearReminder(); }
+          if (photos.length) bridge.photoDelete(photos);   // 库外文件同步清掉，不留孤儿
           persist(); render(true); toast('记录已删除');
         });
         return;
@@ -1034,7 +1214,8 @@
         if (!(en > s)) { toast('结束时间必须晚于开始时间'); return; }
         state.data.records.push({
           id: TB.nextId(state.data.records), itemId, startAt: s, endAt: en,
-          note: $('arNote').value.trim(), targetMinutes: 0, remindAt: null
+          note: $('arNote').value.trim(), mood: '', photos: [],
+          targetMinutes: 0, remindAt: null
         });
         persist(); closeDialog(); state.recordDate = new Date(s);
         if (state.page === 'records') render(); else render();
@@ -1170,10 +1351,11 @@
       }
       case 'export': {
         if (!state.data.items.length && !state.data.records.length) { toast('还没有数据可导出'); return; }
-        bridge.exportFile(backupText(), backupName()).then(r => {
-          if (r.ok) { state.lastBackupAt = now(); toast('已导出到 ' + r.file); render(true); }
-          else if (!r.canceled) toast('导出失败：' + (r.error || ''));
-        });
+        toast('正在导出…');
+        backupTextWithPhotos().then(text => bridge.exportFile(text, backupName())).then(r => {
+          if (r && r.ok) { state.lastBackupAt = now(); toast('已导出到 ' + r.file); render(true); }
+          else if (r && !r.canceled) toast('导出失败：' + (r.error || ''));
+        }).catch(e => toast('导出失败：' + e.message));
         return;
       }
       case 'import': {
@@ -1206,32 +1388,42 @@
         const { data, report } = TB.mergeData(state.data, pendingImport.data, { prefer: preferFile ? 'import' : 'local' });
         pendingImport = null;
         closeDialog();
-        applyImport(data);
-        const lines = [
-          `事项：新增 <b>${report.itemsAdded}</b> 个，沿用已有 <b>${report.itemsMatched}</b> 个`,
-          `记录：新增 <b>${report.recordsAdded}</b> 条，跳过重复 <b>${report.recordsSkipped}</b> 条`
-            + (report.runningSkipped ? `，跳过未结束 <b>${report.runningSkipped}</b> 条` : ''),
-          `计划目标：新增 <b>${report.plansAdded}</b> 条`
-            + (report.plansConflict ? `，冲突 <b>${report.plansConflict}</b> 条（${preferFile ? '已用文件覆盖' : '保留本机'}）` : ''),
-          `归档期：${report.docsAdded ? `补进 <b>${report.docsAdded}</b> 期` : '没有新增'}`,
-          `标签：新增 <b>${report.tagsAdded}</b> 个，沿用已有 <b>${report.tagsMatched}</b> 个`
-        ];
-        openDialog(`${dlgHeader('合并完成')}
-          <div class="dlg-sub" style="margin-bottom:12px">文件已并入本机，原有数据一条都没删。</div>
-          <div class="small" style="line-height:2">${lines.join('<br>')}</div>
-          <div class="dlg-foot"><button class="btn" data-act="close-dlg">好</button></div>`, true);
+        // 先合并再落盘：被去重跳过的记录不会留下孤儿图片文件
+        materializePhotos(data.records)
+          .then(() => {
+            applyImport(data);
+            const lines = [
+              `事项：新增 <b>${report.itemsAdded}</b> 个，沿用已有 <b>${report.itemsMatched}</b> 个`,
+              `记录：新增 <b>${report.recordsAdded}</b> 条，跳过重复 <b>${report.recordsSkipped}</b> 条`
+                + (report.runningSkipped ? `，跳过未结束 <b>${report.runningSkipped}</b> 条` : ''),
+              `计划目标：新增 <b>${report.plansAdded}</b> 条`
+                + (report.plansConflict ? `，冲突 <b>${report.plansConflict}</b> 条（${preferFile ? '已用文件覆盖' : '保留本机'}）` : ''),
+              `归档期：${report.docsAdded ? `补进 <b>${report.docsAdded}</b> 期` : '没有新增'}`,
+              `标签：新增 <b>${report.tagsAdded}</b> 个，沿用已有 <b>${report.tagsMatched}</b> 个`
+            ];
+            openDialog(`${dlgHeader('合并完成')}
+              <div class="dlg-sub" style="margin-bottom:12px">文件已并入本机，原有数据一条都没删。</div>
+              <div class="small" style="line-height:2">${lines.join('<br>')}</div>
+              <div class="dlg-foot"><button class="btn" data-act="close-dlg">好</button></div>`, true);
+          })
+          .catch(e => toast('合并失败：' + e.message));
         return;
       }
       case 'import-overwrite': {
         if (!pendingImport) { closeDialog(); return; }
-        const incomingN = pendingImport.data;
         confirmDialog('确认清空本机再导入？',
           `本机现有 <b>${state.data.items.length}</b> 个事项、<b>${state.data.records.length}</b> 条记录会被<b>全部替换</b>为文件里的内容，删除后无法找回。<br>只想补数据请用「合并导入」。`,
           '确认覆盖', () => {
             const data = pendingImport.data;
             pendingImport = null;
-            applyImport(data);
-            toast(`已覆盖导入：${data.items.length} 个事项 / ${data.records.length} 条记录`);
+            // 覆盖导入：先清空旧图，再把文件里的图片落盘
+            bridge.photoClear()
+              .then(() => materializePhotos(data.records))
+              .then(() => {
+                applyImport(data);
+                toast(`已覆盖导入：${data.items.length} 个事项 / ${data.records.length} 条记录`);
+              })
+              .catch(e => toast('导入失败：' + e.message));
           });
         return;
       }
@@ -1309,4 +1501,12 @@
   boot().catch(err => {
     document.body.innerHTML = '<div style="padding:40px;font-size:13px;color:#B3261E">启动失败：' + esc(err.message) + '</div>';
   });
+
+  /* 冒烟脚本要读内部状态才验证得了手账流程；正式界面不依赖这个出口。 */
+  window.__tb = {
+    get state() { return state; },
+    get journalDraft() { return journalDraft; },
+    renderJournalPhotos,
+    openJournal
+  };
 })();

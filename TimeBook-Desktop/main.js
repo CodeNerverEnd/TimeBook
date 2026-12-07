@@ -17,7 +17,13 @@ app.setAppUserModelId('com.timebook.desktop');
 const APP_DIR = path.join(app.getPath('appData'), 'TimeBook');
 const DATA_FILE = path.join(APP_DIR, 'data.json');
 const BACKUP_DIR = path.join(APP_DIR, 'backups');
+const PHOTO_DIR = path.join(APP_DIR, 'photos');
 const KEEP_AUTO_BACKUP = 5;
+
+/** 手账图片规格，与安卓端 PhotoStore 保持一致：最长边 1600 / JPEG 82。 */
+const PHOTO_MAX_EDGE = 1600;
+const PHOTO_THUMB_EDGE = 360;
+const PHOTO_JPEG_QUALITY = 82;
 
 let win = null;
 let tray = null;
@@ -82,6 +88,49 @@ function backupFileName(now) {
   const d = new Date(now);
   const p = n => String(n).padStart(2, '0');
   return `TimeBook-备份-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.json`;
+}
+
+/* ------------------------------------------------------------ 手账图片 */
+
+/**
+ * 图片只存文件名，不进 data.json —— 否则每次保存都要重写几十 MB 的 JSON。
+ * 文件名白名单校验，防止备份里塞路径穿越。
+ */
+function photoFile(name) {
+  if (typeof name !== 'string' || !name) return null;
+  if (!/^[A-Za-z0-9_.-]+$/.test(name) || name.includes('..')) return null;
+  const f = path.join(PHOTO_DIR, name);
+  return fs.existsSync(f) && fs.statSync(f).isFile() ? f : null;
+}
+
+function newPhotoName(recordId) {
+  const rnd = Math.random().toString(36).slice(2, 10);
+  return `${recordId}_${Date.now()}_${rnd}.jpg`;
+}
+
+/** 按 EXIF 转正 + 压到最长边上限，返回 JPEG buffer；解码失败返回 null。 */
+function compressImage(img, maxEdge) {
+  if (!img || img.isEmpty()) return null;
+  const { width, height } = img.getSize();
+  if (!width || !height) return null;
+  const scale = Math.min(1, maxEdge / Math.max(width, height));
+  const out = scale < 1
+    ? img.resize({ width: Math.round(width * scale), height: Math.round(height * scale), quality: 'good' })
+    : img;
+  const buf = out.toJPEG(PHOTO_JPEG_QUALITY);
+  return buf && buf.length ? buf : null;
+}
+
+function dataUriToBuffer(dataUri) {
+  if (typeof dataUri !== 'string' || !dataUri.startsWith('data:image/')) return null;
+  const comma = dataUri.indexOf(',');
+  if (comma < 0) return null;
+  try {
+    const buf = Buffer.from(dataUri.slice(comma + 1), 'base64');
+    return buf.length ? buf : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 /* ------------------------------------------------------------ 窗口 */
@@ -312,11 +361,104 @@ ipcMain.handle('dir:open', () => {
   return { ok: true, dir: APP_DIR };
 });
 
+/* ---------------------------------------------------- 手账图片 IPC */
+
+/** 选图：弹系统文件框，压缩后落盘，返回文件名列表。 */
+ipcMain.handle('photo:pick', async (_e, { recordId }) => {
+  const res = await dialog.showOpenDialog(win, {
+    title: '选择手账图片',
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: '图片', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'gif'] }]
+  });
+  if (res.canceled || !res.filePaths.length) return { ok: false, canceled: true };
+  ensureDir(PHOTO_DIR);
+  const names = [];
+  for (const src of res.filePaths) {
+    try {
+      const buf = compressImage(nativeImage.createFromPath(src), PHOTO_MAX_EDGE);
+      if (!buf) continue;
+      const name = newPhotoName(recordId);
+      fs.writeFileSync(path.join(PHOTO_DIR, name), buf);
+      names.push(name);
+    } catch (_) { /* 单张失败不影响其它 */ }
+  }
+  return names.length ? { ok: true, names } : { ok: false, error: '选中的图片都无法读取' };
+});
+
+/** 导入备份时把 data URI 落盘，返回文件名。 */
+ipcMain.handle('photo:save-data-uri', (_e, { recordId, dataUri }) => {
+  const raw = dataUriToBuffer(dataUri);
+  if (!raw) return { ok: false };
+  try {
+    ensureDir(PHOTO_DIR);
+    const buf = compressImage(nativeImage.createFromBuffer(raw), PHOTO_MAX_EDGE) || raw;
+    const name = newPhotoName(recordId);
+    fs.writeFileSync(path.join(PHOTO_DIR, name), buf);
+    return { ok: true, name };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+/** 读图给界面显示：返回 data URI（缩略图按需缩小）。 */
+ipcMain.handle('photo:read', (_e, { name, thumb }) => {
+  const f = photoFile(name);
+  if (!f) return { ok: false };
+  try {
+    if (thumb) {
+      const small = compressImage(nativeImage.createFromPath(f), PHOTO_THUMB_EDGE);
+      if (small) return { ok: true, dataUri: 'data:image/jpeg;base64,' + small.toString('base64') };
+    }
+    const buf = fs.readFileSync(f);
+    return { ok: true, dataUri: 'data:image/jpeg;base64,' + buf.toString('base64') };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+/** 导出备份：把文件名换成 data URI。 */
+ipcMain.handle('photo:to-data-uri', (_e, { name }) => {
+  const f = photoFile(name);
+  if (!f) return { ok: false };
+  try {
+    return { ok: true, dataUri: 'data:image/jpeg;base64,' + fs.readFileSync(f).toString('base64') };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('photo:delete', (_e, { names }) => {
+  const list = Array.isArray(names) ? names : [];
+  let removed = 0;
+  list.forEach(n => {
+    const f = photoFile(n);
+    if (!f) return;
+    try { fs.unlinkSync(f); removed++; } catch (_) {}
+  });
+  return { ok: true, removed };
+});
+
+/** 覆盖导入前清空旧图，避免残留孤儿文件。 */
+ipcMain.handle('photo:clear', () => {
+  try {
+    if (fs.existsSync(PHOTO_DIR)) {
+      fs.readdirSync(PHOTO_DIR).forEach(n => {
+        const f = path.join(PHOTO_DIR, n);
+        try { if (fs.statSync(f).isFile()) fs.unlinkSync(f); } catch (_) {}
+      });
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
 ipcMain.handle('app:info', () => ({
   version: app.getVersion(),
   electron: process.versions.electron,
   dataFile: DATA_FILE,
-  backupDir: BACKUP_DIR
+  backupDir: BACKUP_DIR,
+  photoDir: PHOTO_DIR
 }));
 
 /* ------------------------------------------------------------ 生命周期 */
@@ -329,6 +471,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     ensureDir(APP_DIR);
+    ensureDir(PHOTO_DIR);
     createTray();
     createWindow();
 

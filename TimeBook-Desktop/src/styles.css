@@ -306,3 +306,58 @@ table.rec tbody tr:hover{background:#FCFAF5;}
   transition:opacity .18s ease,transform .18s ease;pointer-events:none;z-index:300;box-shadow:0 8px 24px rgba(0,0,0,.24);}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
 .empty{padding:34px;text-align:center;color:#A39C90;font-size:12px;}
+
+/* ---------------- 手账 ---------------- */
+.journal-paper{
+  position:relative;background-color:#FCF7E8;border:1px solid #E4D6B8;border-radius:5px;
+  padding:24px 16px 14px;box-shadow:0 3px 10px rgba(90,70,40,.10);
+  background-image:repeating-linear-gradient(to bottom,transparent 0,transparent 29px,#E6DCC4 30px);
+  background-position:0 22px;
+}
+.journal-tape{
+  position:absolute;top:-9px;left:50%;transform:translateX(-50%) rotate(-1.5deg);
+  width:86px;height:19px;background:rgba(214,190,140,.62);border-radius:2px;
+  box-shadow:0 1px 2px rgba(90,70,40,.14);
+}
+.journal-stamp{
+  position:absolute;top:6px;right:12px;font-size:10px;color:#A8875A;letter-spacing:.5px;
+  border:1px dashed #D8C39A;border-radius:3px;padding:1px 6px;background:rgba(255,255,255,.5);
+}
+.journal-text{
+  width:100%;min-height:92px;border:none;background:transparent;resize:vertical;outline:none;
+  font-family:"KaiTi","STKaiti","Kaiti SC",cursive;font-size:15px;line-height:30px;color:#4A3C2A;padding:0;
+}
+.journal-text::placeholder{color:#B7A686;}
+.journal-moods{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px;}
+.mood{
+  display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:4px 10px;border-radius:13px;
+  background:rgba(255,255,255,.7);border:1px solid #E4D6B8;color:#6B5A3A;cursor:pointer;
+}
+.mood i{font-style:normal;font-size:13px;}
+.mood:hover{background:#fff;}
+.mood.on{background:#F3E3BE;border-color:#C9A45C;color:#5A4520;font-weight:600;}
+.journal-photos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px;}
+.jphoto{position:relative;aspect-ratio:1;border-radius:6px;overflow:hidden;background:#EFE7D4;cursor:zoom-in;}
+.jphoto img{width:100%;height:100%;object-fit:cover;display:block;}
+.jphoto .jdel{
+  position:absolute;top:4px;right:4px;width:20px;height:20px;border-radius:50%;border:none;
+  background:rgba(28,27,24,.6);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;
+}
+.jphoto .jdel svg{width:11px;height:11px;stroke:#fff;}
+.jphoto .jdel:hover{background:rgba(179,38,30,.9);}
+.jadd{
+  aspect-ratio:1;border:1.5px dashed #D2BE96;border-radius:6px;background:rgba(255,255,255,.55);
+  color:#8A744A;font-size:11px;cursor:pointer;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:4px;
+}
+.jadd:hover{background:#fff;border-color:#B89A5C;}
+.jadd svg{width:16px;height:16px;}
+.photo-view{display:flex;align-items:center;justify-content:center;background:#1C1B18;border-radius:8px;overflow:hidden;}
+.photo-view img{max-width:100%;max-height:62vh;display:block;}
+
+/* 记录行里的手账单元格 */
+.jcell{display:flex;align-items:center;gap:6px;}
+.jcell .jtext{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jmood{font-size:13px;line-height:1;}
+.jcount{display:inline-flex;align-items:center;gap:3px;font-size:10.5px;color:#8A744A;white-space:nowrap;}
+.jcount svg{stroke:currentColor;fill:none;stroke-width:1.8;}
